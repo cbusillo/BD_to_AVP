@@ -681,3 +681,28 @@ Big thanks to:
 [macOS Sonoma]:https://apps.apple.com/us/app/macos-sonoma/id6450717509?mt=12
 
 [releases page]: https://github.com/cbusillo/BD_to_AVP/releases
+
+## Security reporting
+
+Use the repository's [security policy](https://github.com/cbusillo/BD_to_AVP/security/policy) to report a vulnerability.
+
+Name the affected app (Mac converter or Vision Pro player) and its OS version.
+Omit device identifiers, network addresses, disc keys, and movie files.
+
+### Supported versions
+
+Only the latest release on the
+[releases page](https://github.com/cbusillo/BD_to_AVP/releases) is supported.
+Fixes ship in a new release built from `main`.
+
+### Scope
+
+Relevant reports include:
+
+- unsafe handling of disc images, video files, or subtitles given to the
+  converter or player;
+- the signed app, DMG, or update path being replaced or tampered with; and
+- dependency or GitHub Actions supply-chain problems.
+
+Problems in MakeMKV, FFmpeg, or other bundled tools should go to their own
+projects unless this repository makes them worse.
