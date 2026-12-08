@@ -80,7 +80,7 @@ wheels = [
 
 [[package]]
 name = "bd-to-avp"
-version = "0.3.6"
+version = "0.3.7b1"
 source = { editable = "." }
 default-groups = "all"
 dependencies = [
