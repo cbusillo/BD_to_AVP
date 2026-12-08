@@ -15,6 +15,8 @@ from pathlib import Path, PurePosixPath
 
 import yaml
 
+from scripts.release import RELEASE_IDENTITY_PATHS, is_release_identity_only_change
+
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 PLAYER_TARGET = "BDToAVPPlayer"
 # Changes confined to these never alter a built product: documents, recorded
@@ -60,11 +62,15 @@ def is_under(path: str, prefixes: Iterable[str]) -> bool:
     return any(path == prefix or path.startswith(prefix.rstrip("/") + "/") for prefix in prefixes)
 
 
-def lanes_for(changed_paths: Iterable[str], player_prefixes: Iterable[str]) -> dict[str, bool]:
+def lanes_for(paths: Iterable[str], player_prefixes: Iterable[str], mac_only: Iterable[str] = ()) -> dict[str, bool]:
     player_prefixes = tuple(player_prefixes)
+    mac_only = frozenset(mac_only)
     lanes: dict[str, bool] = dict.fromkeys(ALL_LANES, False)
-    for path in changed_paths:
+    for path in paths:
         if is_inert(path):
+            continue
+        if path in mac_only:
+            lanes["native"] = True
             continue
         if path in SHARED_BUILD_INPUTS:
             return dict.fromkeys(ALL_LANES, True)
@@ -98,6 +104,26 @@ def git_output(arguments: list[str], repository: Path) -> str | None:
     return result.stdout.strip() if result.returncode == 0 else None
 
 
+def file_at(revision: str, path: str, repository: Path) -> bytes | None:
+    result = subprocess.run(["git", "show", f"{revision}:{path}"], cwd=repository, capture_output=True)
+    return result.stdout if result.returncode == 0 else None
+
+
+def mac_release_identity_paths(base: str, paths: Iterable[str], repository: Path = REPOSITORY_ROOT) -> frozenset[str]:
+    merge_base = git_output(["merge-base", base, "HEAD"], repository)
+    if not merge_base:
+        return frozenset()
+    identity_only: set[str] = set()
+    for path in paths:
+        if path not in RELEASE_IDENTITY_PATHS:
+            continue
+        before = file_at(merge_base, path, repository)
+        after = file_at("HEAD", path, repository)
+        if before is not None and after is not None and is_release_identity_only_change(path, before, after):
+            identity_only.add(path)
+    return frozenset(identity_only)
+
+
 def train_candidate_base(repository: Path = REPOSITORY_ROOT) -> str | None:
     """The main commit a merge-train candidate was built on, or None when it cannot be trusted."""
     base = git_output(["merge-base", MAIN_REMOTE_REF, "HEAD"], repository)
@@ -128,7 +154,8 @@ def selected_lanes(
     if base is None:
         return dict.fromkeys(ALL_LANES, True)
     project = yaml.safe_load((repository / "macos/project.yml").read_text(encoding="utf-8"))
-    return lanes_for(changed_paths(base, repository), player_source_prefixes(project))
+    paths = changed_paths(base, repository)
+    return lanes_for(paths, player_source_prefixes(project), mac_release_identity_paths(base, paths, repository))
 
 
 def main() -> int:

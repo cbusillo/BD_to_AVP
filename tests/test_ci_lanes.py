@@ -8,10 +8,18 @@ from unittest.mock import patch
 import yaml
 
 from scripts.ci_lanes import ALL_LANES, changed_paths, lanes_for, player_source_prefixes, selected_lanes
+from scripts.release import MACOS_PROJECT_BASE_SETTINGS, _replace_yaml_mapping_value
 
 PROJECT_SPEC = Path(__file__).resolve().parents[1] / "macos/project.yml"
 PROJECT = yaml.safe_load(PROJECT_SPEC.read_text(encoding="utf-8"))
 PLAYER = player_source_prefixes(PROJECT)
+
+
+def project_with(settings_path: tuple[str, ...], **values: str) -> str:
+    text = PROJECT_SPEC.read_text(encoding="utf-8")
+    for key, value in values.items():
+        text = _replace_yaml_mapping_value(text, settings_path, key, value)
+    return text
 
 
 class CILaneSelectionTests(unittest.TestCase):
@@ -181,6 +189,16 @@ class TrainCandidateLaneSelectionTests(unittest.TestCase):
     def test_a_candidate_that_touches_the_player_runs_the_player(self) -> None:
         self.commit({"bd_to_avp/modules/example.py": "VALUE = 1\n"})
         self.commit({"macos/BDToAVPPlayer/Library/Example.swift": "struct Example {}\n"})
+        self.assertTrue(self.lanes()["player"])
+
+    def test_a_mac_release_version_bump_builds_the_mac_app_but_not_the_player(self) -> None:
+        bumped = project_with(MACOS_PROJECT_BASE_SETTINGS, MARKETING_VERSION="99.0.0", CURRENT_PROJECT_VERSION="99999")
+        self.commit({"macos/project.yml": bumped})
+        self.assertEqual(self.lanes(), {"native": True, "player": False})
+
+    def test_a_player_build_number_bump_still_runs_the_player(self) -> None:
+        bumped = project_with(("targets", "BDToAVPPlayer", "settings", "base"), CURRENT_PROJECT_VERSION="99999")
+        self.commit({"macos/project.yml": bumped})
         self.assertTrue(self.lanes()["player"])
 
     def test_main_moving_after_the_candidate_was_built_does_not_hide_its_changes(self) -> None:
