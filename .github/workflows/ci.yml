@@ -474,15 +474,6 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-      - name: Remove the player test simulator
-        if: always()
-        run: |
-          if [[ -s "$RUNNER_TEMP/player-simulator-udid" ]]; then
-            simulator_udid="$(cat "$RUNNER_TEMP/player-simulator-udid")"
-            xcrun simctl shutdown "$simulator_udid" >/dev/null 2>&1 || true
-            xcrun simctl delete "$simulator_udid" >/dev/null 2>&1 || true
-          fi
-
       - name: Save test compilation cache
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.compilation-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
