@@ -40,13 +40,21 @@ jobs:
           EDGE264_REVISION: ${{ inputs.revision }}
         run: uv run python scripts/build_edge264_macos.py --update "$EDGE264_REVISION"
 
-      - name: Upload pinned decoder
+      # Reads the pin the step above wrote, so the headset player decodes with the same edge264.
+      - name: Build the visionOS framework
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_27.0.app/Contents/Developer
+        run: uv run python -m scripts.build_edge264_visionos
+
+      - name: Upload pinned decoders
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: edge264-pin
           path: |
             bd_to_avp/bin/edge264_test
             bd_to_avp/resources/notices/edge264-mvc-build.json
+            macos/Vendor/Edge264MVC.xcframework
+            macos/Vendor/Edge264MVC-notices
           retention-days: 1
 
   # Push the built files as a branch. This job holds a write token but never
@@ -62,18 +70,17 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Download pinned decoder
+      - name: Download pinned decoders
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: edge264-pin
-          path: bd_to_avp/
 
       - name: Push the update branch
         env:
           BRANCH: automation/update-edge264
           REQUESTED: ${{ inputs.revision }}
         run: |
-          chmod 755 bd_to_avp/bin/edge264_test
+          chmod 755 bd_to_avp/bin/edge264_test macos/Vendor/Edge264MVC.xcframework/*/Edge264MVC.framework/Edge264MVC
           if git diff --quiet; then
             echo "The edge264 pin is already at the requested revision." >> "$GITHUB_STEP_SUMMARY"
             exit 0

@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -378,6 +379,11 @@ class Edge264UpstreamWatchTests(unittest.TestCase):
 class Edge264UpdateBranchTests(unittest.TestCase):
     """Run the update workflow's push step against a throwaway repository and remote."""
 
+    FRAMEWORK_BINARIES = tuple(
+        f"macos/Vendor/Edge264MVC.xcframework/{slice_name}/Edge264MVC.framework/Edge264MVC"
+        for slice_name in ("device-slice", "simulator-slice")
+    )
+
     def run_push(self, change_pin: bool) -> tuple[str, str]:
         workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/update-edge264.yml").read_text(encoding="utf-8"))
         (step,) = [
@@ -394,6 +400,10 @@ class Edge264UpdateBranchTests(unittest.TestCase):
             (checkout / "bd_to_avp/bin").mkdir(parents=True)
             (checkout / "bd_to_avp/bin/edge264_test").write_bytes(b"old")
             (checkout / "bd_to_avp/bin/edge264_test").chmod(0o755)
+            for binary in self.FRAMEWORK_BINARIES:
+                (checkout / binary).parent.mkdir(parents=True)
+                (checkout / binary).write_bytes(b"old")
+                (checkout / binary).chmod(0o755)
             git(checkout, "add", "--all")
             git(checkout, "commit", "--quiet", "-m", "pinned")
             git(checkout, "remote", "add", "origin", str(remote))
@@ -402,6 +412,9 @@ class Edge264UpdateBranchTests(unittest.TestCase):
                 (checkout / manifest).write_text(json.dumps({"revision": "b" * 40}), encoding="utf-8")
                 (checkout / "bd_to_avp/bin/edge264_test").write_bytes(b"new")
                 (checkout / "bd_to_avp/bin/edge264_test").chmod(0o644)
+                for binary in self.FRAMEWORK_BINARIES:
+                    (checkout / binary).write_bytes(b"new")
+                    (checkout / binary).chmod(0o644)
             summary = Path(temp_dir) / "summary"
             subprocess.run(
                 ["/bin/bash", "-e", "-c", step["run"]],
@@ -429,6 +442,8 @@ class Edge264UpdateBranchTests(unittest.TestCase):
         pushed, summary = self.run_push(change_pin=True)
 
         self.assertRegex(pushed, r"(?m)^100755 blob \S+\tbd_to_avp/bin/edge264_test$")
+        for binary in self.FRAMEWORK_BINARIES:
+            self.assertRegex(pushed, rf"(?m)^100755 blob \S+\t{re.escape(binary)}$")
         self.assertIn(str(build_edge264_macos.PROVENANCE_RELATIVE_PATH), pushed)
         self.assertIn("b" * 40, summary)
 
