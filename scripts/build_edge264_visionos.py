@@ -11,6 +11,7 @@ import argparse
 import hashlib
 import json
 import os
+import plistlib
 import shutil
 import subprocess
 import tempfile
@@ -166,6 +167,13 @@ def build_slice(manifest: dict, source: Path, version: str, work: Path, slice_sp
     return framework, dsym
 
 
+def order_libraries(xcframework: Path) -> None:
+    info_path = xcframework / "Info.plist"
+    info = plistlib.loads(info_path.read_bytes())
+    info["AvailableLibraries"].sort(key=lambda library: library["LibraryIdentifier"])
+    info_path.write_bytes(plistlib.dumps(info, fmt=plistlib.FMT_XML))
+
+
 def build() -> None:
     manifest = tomllib.loads(MANIFEST_PATH.read_text())
     pin = json.loads((REPOSITORY_ROOT / manifest["pin"]).read_text())
@@ -182,6 +190,7 @@ def build() -> None:
         for framework, dsym in frameworks:
             command += ["-framework", str(framework), "-debug-symbols", str(dsym)]
         run([*command, "-output", str(output)])
+        order_libraries(output)
         framework_dsyms.verify(output)
         notices.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source / manifest["license_file"], notices / manifest["license_file"])
