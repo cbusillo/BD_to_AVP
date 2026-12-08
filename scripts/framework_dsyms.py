@@ -14,9 +14,21 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 COMMAND_TIMEOUT_SECONDS = 900
 
 
+def developer_directory() -> Path:
+    selected = subprocess.run(
+        ["/usr/bin/xcode-select", "-p"], capture_output=True, text=True, check=True, timeout=COMMAND_TIMEOUT_SECONDS
+    ).stdout.strip()
+    return Path(selected).resolve()
+
+
 def compile_flags(work: Path) -> list[str]:
-    """Debug information without the build's temporary or checkout paths, so rebuilds match."""
-    return ["-g", f"-ffile-prefix-map={work}=.", f"-ffile-prefix-map={REPOSITORY_ROOT}=."]
+    """Debug information without the build's temporary, checkout or Xcode paths, so rebuilds match."""
+    return [
+        "-g",
+        f"-ffile-prefix-map={work}=.",
+        f"-ffile-prefix-map={REPOSITORY_ROOT}=.",
+        f"-ffile-prefix-map={developer_directory()}=/Xcode",
+    ]
 
 
 def link_flags(work: Path) -> list[str]:
