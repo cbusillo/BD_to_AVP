@@ -337,10 +337,9 @@ jobs:
     if: needs.lanes.outputs.player == 'true'
     runs-on: xcode-27
     # Measured on hosted runners: about 1 min setup and build, 4-5.5 min to create and boot the
-    # simulator, 2 min to launch the test runner, and 1-4 min per UI test (7 min at worst). With
-    # every UI test attempt stopped at its 5-minute allowance below, the step ends by about
-    # 30 min, so 40 leaves room without letting a hang hold the train.
-    timeout-minutes: 50
+    # simulator, 2 min to launch the test runner, and 1-4 min per UI test (7 min at worst). Each
+    # phase below has its own limit; the job's limit covers them plus setup and diagnostics.
+    timeout-minutes: 60
     steps:
       - name: Check out repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -383,9 +382,10 @@ jobs:
           restore-keys: |
             compilation-v1-player-${{ runner.os }}-${{ runner.arch }}-${{ steps.compilation-inputs.outputs.toolchain }}-${{ hashFiles('macos/project.yml', '.github/ci-compilation-cache.xcconfig') }}-
 
-      - name: Build and conditionally test BDToAVPPlayer visionOS bundle
-        # Ends before the job does, so a hung test still leaves its result bundle and simulator log.
-        timeout-minutes: 40
+      # Separate steps so the run records when each phase started and ended, even if a frozen
+      # runner loses the log.
+      - name: Build BDToAVPPlayer for testing
+        timeout-minutes: 15
         env:
           DEVELOPER_DIR: /Applications/Xcode_27.0.app/Contents/Developer
           XCODE_XCCONFIG_FILE: ${{ github.workspace }}/.github/ci-compilation-cache.xcconfig
@@ -393,7 +393,6 @@ jobs:
         run: |
           set -euo pipefail
           cd macos
-          export DEVELOPER_DIR="/Applications/Xcode_27.0.app/Contents/Developer"
           test -x "$DEVELOPER_DIR/usr/bin/xcodebuild"
           test "$(xcodebuild -version | sed -n '1p')" = "Xcode 27.0"
           xcodegen generate --spec project.yml
@@ -405,7 +404,15 @@ jobs:
             -derivedDataPath build/BDToAVPPlayerDerivedData \
             CODE_SIGNING_ALLOWED=NO
 
-          runtime_id="$(xcrun simctl list runtimes -j | jq -r '
+      - name: Find a visionOS simulator runtime
+        id: simulator-runtime
+        timeout-minutes: 3
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_27.0.app/Contents/Developer
+        run: |
+          set -euo pipefail
+          bounded() { perl -e 'alarm shift; exec @ARGV or die "exec $ARGV[0]: $!\n"' "$@"; }
+          runtime_id="$(bounded 60 xcrun simctl list runtimes -j | jq -r '
             [.runtimes[]
               | select(.isAvailable == true)
               | select(.platform == "visionOS" or (.name | startswith("visionOS")))
@@ -413,22 +420,50 @@ jobs:
               | .identifier]
             | first // empty
           ')"
-          device_type_id="$(xcrun simctl list devicetypes -j | jq -r '
+          device_type_id="$(bounded 60 xcrun simctl list devicetypes -j | jq -r '
             [.devicetypes[] | select(.name == "Apple Vision Pro") | .identifier]
             | first // empty
           ')"
-
           if [[ -z "$runtime_id" || -z "$device_type_id" ]]; then
             echo "::notice::Skipping BDToAVPPlayer visionOS unit tests: an available visionOS 26+ runtime and Apple Vision Pro device type are required (runtime=${runtime_id:-none}, device_type=${device_type_id:-none})."
+            echo "available=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          {
+            echo "available=true"
+            echo "runtime=$runtime_id"
+            echo "device-type=$device_type_id"
+          } >> "$GITHUB_OUTPUT"
 
-          simulator_name="BDToAVPPlayer CI ${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}"
-          simulator_udid="$(xcrun simctl create "$simulator_name" "$device_type_id" "$runtime_id")"
+      - name: Create and boot the test simulator
+        id: simulator
+        if: steps.simulator-runtime.outputs.available == 'true'
+        timeout-minutes: 10
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_27.0.app/Contents/Developer
+          RUNTIME_ID: ${{ steps.simulator-runtime.outputs.runtime }}
+          DEVICE_TYPE_ID: ${{ steps.simulator-runtime.outputs.device-type }}
+        run: |
+          set -euo pipefail
+          bounded() { perl -e 'alarm shift; exec @ARGV or die "exec $ARGV[0]: $!\n"' "$@"; }
+          simulator_name="BDToAVPPlayer CI ${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          simulator_udid="$(bounded 120 xcrun simctl create "$simulator_name" "$DEVICE_TYPE_ID" "$RUNTIME_ID")"
           echo "$simulator_udid" > "$RUNNER_TEMP/player-simulator-udid"
+          echo "udid=$simulator_udid" >> "$GITHUB_OUTPUT"
+          bounded 180 xcrun simctl boot "$simulator_udid"
+          bounded 420 xcrun simctl bootstatus "$simulator_udid" -b
 
-          xcrun simctl boot "$simulator_udid"
-          xcrun simctl bootstatus "$simulator_udid" -b
+      - name: Run BDToAVPPlayer tests
+        if: steps.simulator-runtime.outputs.available == 'true'
+        timeout-minutes: 25
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_27.0.app/Contents/Developer
+          XCODE_XCCONFIG_FILE: ${{ github.workspace }}/.github/ci-compilation-cache.xcconfig
+          CI_COMPILATION_CACHE_PATH: ${{ runner.temp }}/player-compilation-cache.noindex
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+        run: |
+          set -euo pipefail
+          cd macos
           # The simulator sometimes fails to launch the UI test runner. Retry a failed test once
           # in a fresh process, and skip the sysdiagnose that used to add a 600 s timeout.
           # Stop any test that runs past 5 minutes so a hung UI query fails and is retried
@@ -437,7 +472,7 @@ jobs:
             -project BluRayToVisionPro.xcodeproj \
             -scheme BDToAVPPlayer \
             -configuration Debug \
-            -destination "platform=visionOS Simulator,id=$simulator_udid" \
+            -destination "platform=visionOS Simulator,id=$SIMULATOR_UDID" \
             -derivedDataPath build/BDToAVPPlayerDerivedData \
             -resultBundlePath "$RUNNER_TEMP/player-tests.xcresult" \
             -retry-tests-on-failure \
@@ -453,13 +488,14 @@ jobs:
         if: failure()
         timeout-minutes: 5
         run: |
+          bounded() { perl -e 'alarm shift; exec @ARGV or die "exec $ARGV[0]: $!\n"' "$@"; }
           diagnostics="$RUNNER_TEMP/player-diagnostics"
           mkdir -p "$diagnostics"
           ps -axo pid,etime,%cpu,rss,command > "$diagnostics/processes.txt"
-          xcrun simctl list devices > "$diagnostics/devices.txt" 2>&1 || true
+          bounded 60 xcrun simctl list devices > "$diagnostics/devices.txt" 2>&1 || true
           if [[ -s "$RUNNER_TEMP/player-simulator-udid" ]]; then
             simulator_udid="$(cat "$RUNNER_TEMP/player-simulator-udid")"
-            xcrun simctl spawn "$simulator_udid" log show --last 60m --style compact \
+            bounded 120 xcrun simctl spawn "$simulator_udid" log show --last 60m --style compact \
               > "$diagnostics/simulator.log" 2>&1 || true
           fi
 
