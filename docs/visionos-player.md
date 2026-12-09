@@ -53,7 +53,9 @@ installation for these commands with `BD_TO_AVP_XCODE_DEVELOPER_DIR`; this does 
 change the machine's global Xcode selection.
 
 Set and commit `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` for `BDToAVPPlayer`
-in `macos/project.yml`, then build from that clean checkout. Use a higher build
+in `macos/project.yml`. From that clean checkout, run the player's full test
+suite, UI tests included, as described under [Build And Test](#build-and-test)
+and make sure it passes; CI does not require the UI tests. Then build. Use a higher build
 number than any previously accepted upload. Keep the source commit, Xcode build number, archive and dSYMs,
 export log and IPA SHA256 together with the delivery record.
 Each prebuilt framework in `macos/Vendor` carries dSYMs for its binaries, so the
@@ -754,10 +756,16 @@ Details, replay, and ornament auto-hide behavior.
 CI pins the release Xcode, regenerates the project, and always runs
 `build-for-testing` against the generic visionOS Simulator destination. When an
 available visionOS 26-or-newer runtime and Apple Vision Pro device type exist,
-CI creates, boots, tests, and deletes a temporary simulator with
-`test-without-building`.
-If either prerequisite is absent, CI logs a clear successful skip instead of
-assuming a pre-existing simulator.
+CI creates and boots a temporary simulator and runs the tests with
+`test-without-building`. If either prerequisite is absent, CI logs a clear
+successful skip instead of assuming a pre-existing simulator.
+
+The unit tests (`visionOS player`) are a required check. The UI tests run in
+their own job (`visionOS player UI`), which does not block merging and reports a
+failure as a warning: hosted visionOS simulators take from one to over five
+minutes to launch any app, so UI tests time out there whatever changed
+([#1229](https://github.com/cbusillo/BD_to_AVP/issues/1229)). Run the full
+suite above locally before every player release.
 
 For a connected headset, build with automatic development provisioning:
 
