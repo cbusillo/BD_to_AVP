@@ -217,16 +217,24 @@ jobs:
           set -euo pipefail
           # A test step stopped by its timeout can leave xcodebuild rewriting the result bundle.
           pkill -KILL -x xcodebuild || true
+          # A suite passes only when Xcode exited cleanly and its result bundle says it passed.
+          suite_outcome() {
+            local result
+            result="$(uv run python -m scripts.player_test_outcome "$2")"
+            if [[ "$result" == passed && "$1" != success ]]; then
+              result=runner-failure
+            fi
+            echo "$result"
+          }
           if [[ "$BUILD_OUTCOME" != "success" ]]; then
             outcome=test-failure
           elif [[ "$RUNTIME_AVAILABLE" != "true" || "$BOOT_OUTCOME" != "success" ]]; then
             outcome=runner-failure
-          elif [[ "$UNIT_OUTCOME" != "success" ]]; then
-            outcome="$(uv run python -m scripts.player_test_outcome "$RUNNER_TEMP/player-unit.xcresult")"
-          elif [[ "$UI_OUTCOME" != "success" ]]; then
-            outcome="$(uv run python -m scripts.player_test_outcome "$RUNNER_TEMP/player-ui.xcresult")"
           else
-            outcome=passed
+            outcome="$(suite_outcome "$UNIT_OUTCOME" "$RUNNER_TEMP/player-unit.xcresult")"
+            if [[ "$outcome" == passed ]]; then
+              outcome="$(suite_outcome "$UI_OUTCOME" "$RUNNER_TEMP/player-ui.xcresult")"
+            fi
           fi
           echo "outcome=$outcome" >> "$GITHUB_OUTPUT"
           echo "Attempt $ATTEMPT on image ${ImageVersion:-unknown}: $outcome" >> "$GITHUB_STEP_SUMMARY"

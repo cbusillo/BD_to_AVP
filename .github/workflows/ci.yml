@@ -399,7 +399,7 @@ jobs:
 
   validate:
     # The one required check. A lane that was not needed is skipped, which passes; a lane that was
-    # needed passes only if it ran and succeeded, so a cancelled run cannot pass it.
+    # needed passes only if it ran and succeeded, so a canceled run cannot pass it.
     needs: [lanes, checks, native, player]
     if: always()
     runs-on: ubuntu-latest

@@ -34,6 +34,8 @@ def is_runner_failure_text(text: str) -> bool:
 def outcome_of(summary: Mapping[str, object]) -> str:
     if summary.get("result") == "Passed":
         return PASSED
+    if summary.get("result") == "Skipped":
+        return TEST_FAILURE
     failures = summary.get("testFailures") or []
     assert isinstance(failures, list)
     texts = [str(failure.get("failureText", "")) for failure in failures if isinstance(failure, Mapping)]
