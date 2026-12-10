@@ -27,6 +27,8 @@ INERT_SUFFIXES = (".md",)
 SHARED_BUILD_INPUTS = (
     "macos/project.yml",
     ".github/workflows/ci.yml",
+    ".github/workflows/player-tests.yml",
+    "scripts/player_test_outcome.py",
     ".github/ci-compilation-cache.xcconfig",
     "scripts/ci_lanes.py",
 )

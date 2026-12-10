@@ -741,11 +741,13 @@ class ReleasePublicationFreshnessTests(unittest.TestCase):
 
 class ReleaseWorkflowWiringTests(unittest.TestCase):
     def test_ci_checkouts_leave_no_credentials(self) -> None:
-        workflow = load_workflow("ci.yml")
+        jobs = list(load_workflow("ci.yml")["jobs"].values())
+        called = [Path(job["uses"]).name for job in jobs if job.get("uses", "").startswith("./")]
+        jobs += [job for name in called for job in load_workflow(name)["jobs"].values()]
         checkouts = [
             step
-            for job in workflow["jobs"].values()
-            for step in job["steps"]
+            for job in jobs
+            for step in job.get("steps", [])
             if step.get("uses", "").startswith("actions/checkout@")
         ]
 
