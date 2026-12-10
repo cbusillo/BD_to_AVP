@@ -1,0 +1,91 @@
+name: Simulator runtime probe
+
+# Temporary, never merged (cbusillo/BD_to_AVP#1229). Tests whether the runtime-mount
+# workaround from actions/runner-images#15374 makes visionOS simulators launch apps reliably.
+
+"on":
+  push:
+    branches:
+      - work/1229-runtime-probe
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: ${{ matrix.variant }} ${{ matrix.attempt }}
+    runs-on: xcode-27
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [baseline, first-launch, newest-xcode]
+        attempt: [1, 2, 3]
+    steps:
+      - name: Choose Xcode
+        timeout-minutes: 3
+        env:
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          set -euo pipefail
+          ls -d /Applications/Xcode*.app
+          if [[ "$VARIANT" == newest-xcode ]]; then
+            xcode="$(ls -d /Applications/Xcode_27*.app | sort -V | tail -1)"
+          else
+            xcode=/Applications/Xcode_27.0.app
+          fi
+          echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
+          echo "xcode=$xcode" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Run Xcode first launch
+        if: matrix.variant != 'baseline'
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          start=$SECONDS
+          sudo DEVELOPER_DIR="$DEVELOPER_DIR" xcodebuild -runFirstLaunch
+          echo "first launch: $((SECONDS - start)) s" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Record simulator runtimes
+        timeout-minutes: 3
+        run: |
+          xcodebuild -version
+          xcrun simctl runtime list -j | jq -c '.[] | select(.platformIdentifier | test("XR")) | {version, build, state, mountPath, deletable}' || true
+          xcrun simctl list runtimes | grep -i -E "vision|xros" || true
+
+      - name: Create and boot the simulator
+        id: create
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          bounded() { local s=$1; shift; "$@" & local p=$!; ( sleep "$s"; kill -9 "$p" 2>/dev/null ) & local w=$!; local rc=0; wait "$p" || rc=$?; kill "$w" 2>/dev/null || true; return "$rc"; }
+          runtime_id="$(xcrun simctl list runtimes -j | jq -r '[.runtimes[] | select(.isAvailable == true) | select(.platform == "visionOS" or (.name | startswith("visionOS"))) | .identifier] | last // empty')"
+          device_type_id="$(xcrun simctl list devicetypes -j | jq -r '[.devicetypes[] | select(.name == "Apple Vision Pro") | .identifier] | first // empty')"
+          echo "runtime: $runtime_id" | tee -a "$GITHUB_STEP_SUMMARY"
+          udid="$(bounded 120 xcrun simctl create probe "$device_type_id" "$runtime_id")"
+          echo "udid=$udid" >> "$GITHUB_OUTPUT"
+          start=$SECONDS
+          bounded 180 xcrun simctl boot "$udid"
+          bounded 480 xcrun simctl bootstatus "$udid" -b
+          echo "boot: $((SECONDS - start)) s" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Launch Settings
+        timeout-minutes: 6
+        env:
+          UDID: ${{ steps.create.outputs.udid }}
+        run: |
+          set -euo pipefail
+          bounded() { local s=$1; shift; "$@" & local p=$!; ( sleep "$s"; kill -9 "$p" 2>/dev/null ) & local w=$!; local rc=0; wait "$p" || rc=$?; kill "$w" 2>/dev/null || true; return "$rc"; }
+          start=$SECONDS
+          rc=0
+          bounded 300 xcrun simctl launch "$UDID" com.apple.Preferences || rc=$?
+          echo "launch: $((SECONDS - start)) s, exit $rc" | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+
+      - name: Record simulator runtimes after launch
+        if: always()
+        timeout-minutes: 3
+        run: |
+          xcrun simctl runtime list -j | jq -c '.[] | select(.platformIdentifier | test("XR")) | {version, state, mountPath}' || true
+          xcrun simctl list devices | grep -i probe || true
