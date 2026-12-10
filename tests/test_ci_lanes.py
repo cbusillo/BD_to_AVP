@@ -7,7 +7,14 @@ from unittest.mock import patch
 
 import yaml
 
-from scripts.ci_lanes import ALL_LANES, changed_paths, lanes_for, player_source_prefixes, selected_lanes
+from scripts.ci_lanes import (
+    ALL_LANES,
+    changed_paths,
+    lanes_for,
+    player_source_prefixes,
+    reproduction_selected,
+    selected_lanes,
+)
 from scripts.release import MACOS_PROJECT_BASE_SETTINGS, _replace_yaml_mapping_value
 
 PROJECT_SPEC = Path(__file__).resolve().parents[1] / "macos/project.yml"
@@ -227,6 +234,22 @@ class TrainCandidateLaneSelectionTests(unittest.TestCase):
             selected_lanes("pull_request", "refs/pull/1/merge", base, self.repository),
             {"native": True, "player": False},
         )
+
+    def test_a_mac_app_change_skips_the_runner_dependent_binary_rebuilds(self) -> None:
+        self.commit({"bd_to_avp/modules/example.py": "VALUE = 1\n"})
+        self.assertFalse(reproduction_selected("push", self.TRAIN_REF, "", self.repository))
+
+    def test_a_bundled_binary_or_its_build_record_changing_rebuilds_it(self) -> None:
+        for path in ("bd_to_avp/bin/edge264_test", "bd_to_avp/resources/notices/edge264-mvc-build.json"):
+            with self.subTest(path=path):
+                self.commit({path: f"{path}\n"})
+                self.assertTrue(reproduction_selected("push", self.TRAIN_REF, "", self.repository))
+
+    def test_pushes_to_main_and_manual_runs_still_rebuild_the_bundled_binaries(self) -> None:
+        self.commit({"docs/notes.md": "notes\n"})
+        for event, ref in (("push", "refs/heads/main"), ("workflow_dispatch", self.TRAIN_REF)):
+            with self.subTest(event=event, ref=ref):
+                self.assertTrue(reproduction_selected(event, ref, "", self.repository))
 
     def test_pushes_to_main_and_manual_runs_still_run_every_lane(self) -> None:
         self.commit({"docs/notes.md": "notes\n"})

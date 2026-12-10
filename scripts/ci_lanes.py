@@ -33,6 +33,16 @@ SHARED_BUILD_INPUTS = (
     "scripts/ci_lanes.py",
 )
 ALL_LANES = ("native", "player")
+REPRODUCTION_INPUTS = (
+    "scripts/build_edge264_macos.py",
+    "scripts/build_swift_tool_macos.py",
+    "bd_to_avp/bin/edge264_test",
+    "bd_to_avp/bin/fx-upscale",
+    "bd_to_avp/bin/spatial-media-kit-tool",
+    "bd_to_avp/resources/notices/edge264-mvc-build.json",
+    "bd_to_avp/resources/notices/fx-upscale-build.json",
+    "bd_to_avp/resources/notices/spatial-media-kit-build.json",
+)
 # Launchplane pushes merge-train candidates here: main plus the pull requests in the batch.
 TRAIN_CANDIDATE_REF_PREFIX = "refs/heads/launchplane/train/"
 MAIN_REMOTE_REF = "refs/remotes/origin/main"
@@ -86,6 +96,10 @@ def lanes_for(paths: Iterable[str], player_prefixes: Iterable[str], mac_only: It
         # metadata) can change the Mac app bundle, but never the player.
         lanes["native"] = True
     return lanes
+
+
+def needs_reproduction(paths: Iterable[str]) -> bool:
+    return any(path in REPRODUCTION_INPUTS or path in SHARED_BUILD_INPUTS for path in paths)
 
 
 def changed_paths(base: str, repository: Path = REPOSITORY_ROOT) -> list[str]:
@@ -160,6 +174,11 @@ def selected_lanes(
     return lanes_for(paths, player_source_prefixes(project), mac_release_identity_paths(base, paths, repository))
 
 
+def reproduction_selected(event: str, ref: str, pull_request_base: str, repository: Path = REPOSITORY_ROOT) -> bool:
+    base = lane_base(event, ref, pull_request_base, repository)
+    return base is None or needs_reproduction(changed_paths(base, repository))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--event", required=True, help="GitHub event name.")
@@ -168,6 +187,8 @@ def main() -> int:
     arguments = parser.parse_args()
 
     lanes = selected_lanes(arguments.event, arguments.ref, arguments.base)
+
+    lanes["reproduce"] = reproduction_selected(arguments.event, arguments.ref, arguments.base)
 
     lines = [f"{lane}={'true' if wanted else 'false'}" for lane, wanted in lanes.items()]
     print("\n".join(lines))
