@@ -170,9 +170,9 @@ def build_edge264(
             raise RuntimeError("edge264_test was not linked statically against libedge264")
         build_version = subprocess.check_output(["vtool", "-show-build", str(built_binary)], text=True)
         if f"minos {provenance.minimum_macos}" not in build_version:
-            raise RuntimeError(f"edge264_test minimum macOS version is not {provenance.minimum_macos}")
+            raise RuntimeError(f"edge264_test minimum macOS version is not {provenance.minimum_macos}:\n{build_version}")
         if f"sdk {provenance.sdk_version}" not in build_version:
-            raise RuntimeError(f"edge264_test macOS SDK version is not {provenance.sdk_version}")
+            raise RuntimeError(f"edge264_test macOS SDK version is not {provenance.sdk_version}:\n{build_version}")
         architecture = subprocess.check_output(["file", str(built_binary)], text=True)
         if "arm64" not in architecture:
             raise RuntimeError("edge264_test is not an arm64 executable")
