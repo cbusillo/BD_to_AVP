@@ -913,6 +913,8 @@ final class MVHEVCPlayerSession: ObservableObject {
                 // Before the first item was ready, the saved resume position still applies.
                 pendingItemRestoration = hasEstablishedPlayback ? restoration : nil
                 observe(replacementItem, generation: replacementGeneration)
+                // Held until the restoring seek lands, so the replacement never plays from its start.
+                player.pause()
                 player.replaceCurrentItem(with: replacementItem)
             } catch {
                 guard generation == preparationGeneration, !Task.isCancelled else {
