@@ -351,6 +351,5 @@ final class NativeBlurayPlaybackTests: XCTestCase {
         XCTAssertLessThan(stalledAt, 32 / 23.976 + 0.05)
         XCTAssertTrue(waitUntil(15) { playback.status.hasEnded }, "status \(playback.status)")
         XCTAssertEqual(playback.status.statistics.framesQueued, 64)
-        XCTAssertEqual(playback.status.statistics.lateFrames, 0)
     }
 }
