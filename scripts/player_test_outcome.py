@@ -32,7 +32,7 @@ def is_runner_failure_text(text: str) -> bool:
 
 
 def outcome_of(summary: Mapping[str, object]) -> str:
-    if summary.get("result") in ("Passed", "Skipped"):
+    if summary.get("result") == "Passed":
         return PASSED
     failures = summary.get("testFailures") or []
     assert isinstance(failures, list)

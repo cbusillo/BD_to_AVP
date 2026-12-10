@@ -115,7 +115,7 @@ jobs:
             | first // empty
           ')"
           if [[ -z "$runtime_id" || -z "$device_type_id" ]]; then
-            echo "::notice::Skipping BDToAVPPlayer visionOS unit tests: an available visionOS 26+ runtime and Apple Vision Pro device type are required (runtime=${runtime_id:-none}, device_type=${device_type_id:-none})."
+            echo "::warning::No visionOS 26+ runtime and Apple Vision Pro device type on this runner, so the player tests cannot run (runtime=${runtime_id:-none}, device_type=${device_type_id:-none})."
             echo "available=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -144,10 +144,37 @@ jobs:
           bounded 180 xcrun simctl boot "$simulator_udid"
           bounded 420 xcrun simctl bootstatus "$simulator_udid" -b
 
-      - name: Run BDToAVPPlayer tests
-        id: tests
+      - name: Run the player unit tests
+        id: unit
         if: steps.simulator.outcome == 'success'
-        timeout-minutes: 25
+        timeout-minutes: 15
+        continue-on-error: true
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_27.0.app/Contents/Developer
+          XCODE_XCCONFIG_FILE: ${{ github.workspace }}/.github/ci-compilation-cache.xcconfig
+          CI_COMPILATION_CACHE_PATH: ${{ runner.temp }}/player-compilation-cache.noindex
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+        run: |
+          set -euo pipefail
+          cd macos
+          xcodebuild test-without-building \
+            -project BluRayToVisionPro.xcodeproj \
+            -scheme BDToAVPPlayer \
+            -configuration Debug \
+            -destination "platform=visionOS Simulator,id=$SIMULATOR_UDID" \
+            -derivedDataPath build/BDToAVPPlayerDerivedData \
+            -resultBundlePath "$RUNNER_TEMP/player-unit.xcresult" \
+            -only-testing:BDToAVPPlayerTests \
+            -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 300 \
+            -maximum-test-execution-time-allowance 300 \
+            -collect-test-diagnostics never \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Run the player UI tests
+        id: ui
+        if: steps.unit.outcome == 'success'
+        timeout-minutes: 20
         continue-on-error: true
         env:
           DEVELOPER_DIR: /Applications/Xcode_27.0.app/Contents/Developer
@@ -165,12 +192,10 @@ jobs:
             -configuration Debug \
             -destination "platform=visionOS Simulator,id=$SIMULATOR_UDID" \
             -derivedDataPath build/BDToAVPPlayerDerivedData \
-            -resultBundlePath "$RUNNER_TEMP/player-tests.xcresult" \
+            -resultBundlePath "$RUNNER_TEMP/player-ui.xcresult" \
+            -only-testing:BDToAVPPlayerUITests \
             -skip-testing:BDToAVPPlayerUITests/BDToAVPPlayerUITests/testSeededMovieDetailsAndPlaybackFlow \
             -skip-testing:BDToAVPPlayerUITests/BDToAVPPlayerUITests/testTrackListOpensFromTheControlsAndHoldsThemUp \
-            -retry-tests-on-failure \
-            -test-iterations 2 \
-            -test-repetition-relaunch-enabled YES \
             -test-timeouts-enabled YES \
             -default-test-execution-time-allowance 300 \
             -maximum-test-execution-time-allowance 300 \
@@ -185,7 +210,8 @@ jobs:
           BUILD_OUTCOME: ${{ steps.build.outcome }}
           RUNTIME_AVAILABLE: ${{ steps.simulator-runtime.outputs.available }}
           BOOT_OUTCOME: ${{ steps.simulator.outcome }}
-          TESTS_OUTCOME: ${{ steps.tests.outcome }}
+          UNIT_OUTCOME: ${{ steps.unit.outcome }}
+          UI_OUTCOME: ${{ steps.ui.outcome }}
           ATTEMPT: ${{ inputs.attempt }}
         run: |
           set -euo pipefail
@@ -193,14 +219,14 @@ jobs:
           pkill -KILL -x xcodebuild || true
           if [[ "$BUILD_OUTCOME" != "success" ]]; then
             outcome=test-failure
-          elif [[ "$RUNTIME_AVAILABLE" == "false" ]]; then
-            outcome=passed
-          elif [[ "$BOOT_OUTCOME" != "success" ]]; then
+          elif [[ "$RUNTIME_AVAILABLE" != "true" || "$BOOT_OUTCOME" != "success" ]]; then
             outcome=runner-failure
-          elif [[ "$TESTS_OUTCOME" == "success" ]]; then
-            outcome=passed
+          elif [[ "$UNIT_OUTCOME" != "success" ]]; then
+            outcome="$(uv run python -m scripts.player_test_outcome "$RUNNER_TEMP/player-unit.xcresult")"
+          elif [[ "$UI_OUTCOME" != "success" ]]; then
+            outcome="$(uv run python -m scripts.player_test_outcome "$RUNNER_TEMP/player-ui.xcresult")"
           else
-            outcome="$(uv run python -m scripts.player_test_outcome "$RUNNER_TEMP/player-tests.xcresult")"
+            outcome=passed
           fi
           echo "outcome=$outcome" >> "$GITHUB_OUTPUT"
           echo "Attempt $ATTEMPT on image ${ImageVersion:-unknown}: $outcome" >> "$GITHUB_STEP_SUMMARY"
@@ -232,7 +258,8 @@ jobs:
         with:
           name: player-tests-${{ github.run_id }}-${{ github.run_attempt }}-attempt-${{ inputs.attempt }}
           path: |
-            ${{ runner.temp }}/player-tests.xcresult
+            ${{ runner.temp }}/player-unit.xcresult
+            ${{ runner.temp }}/player-ui.xcresult
             ${{ runner.temp }}/player-diagnostics
           if-no-files-found: ignore
           retention-days: 7

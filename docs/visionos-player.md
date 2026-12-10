@@ -755,15 +755,15 @@ CI pins the release Xcode, regenerates the project, and always runs
 `build-for-testing` against the generic visionOS Simulator destination. When an
 available visionOS 26-or-newer runtime and Apple Vision Pro device type exist,
 CI creates and boots a temporary simulator and runs the tests with
-`test-without-building`. If either prerequisite is absent, CI logs a clear
-successful skip instead of assuming a pre-existing simulator.
+`test-without-building`. If either prerequisite is absent, the attempt counts as
+a runner failure, so the check cannot pass without running the tests.
 
 The unit and UI tests are one required check (`visionOS player`). Hosted
 visionOS simulators sometimes never boot or never launch the app
 ([#1229](https://github.com/cbusillo/BD_to_AVP/issues/1229)), so an attempt that
 fails that way is retried on a fresh runner, up to three attempts in all. A
 failed test or build blocks at once, and the check passes only on a passing
-attempt. The tests that need `PlayerLongFixture.mov` are left out in CI, where
+attempt. Xcode does not retry a failed test. The tests that need `PlayerLongFixture.mov` are left out in CI, where
 the fixture is never present. A daily simulator probe reports on #1229 when
 GitHub's image is healthy again, so the retries can be removed.
 

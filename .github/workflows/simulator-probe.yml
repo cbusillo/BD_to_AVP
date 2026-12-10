@@ -42,7 +42,7 @@ jobs:
         timeout-minutes: 12
         run: |
           set -euo pipefail
-          bounded() { local s=$1; shift; "$@" & local p=$!; ( sleep "$s"; kill -9 "$p" 2>/dev/null ) & local w=$!; local rc=0; wait "$p" || rc=$?; kill "$w" 2>/dev/null || true; return "$rc"; }
+          bounded() { local s=$1; shift; "$@" & local p=$!; ( sleep "$s"; kill -9 "$p" ) >/dev/null 2>&1 & local w=$!; local rc=0; wait "$p" || rc=$?; kill "$w" 2>/dev/null || true; return "$rc"; }
           runtime_id="$(bounded 60 xcrun simctl list runtimes -j | jq -r '
             [.runtimes[]
               | select(.isAvailable == true)
@@ -65,7 +65,7 @@ jobs:
           UDID: ${{ steps.simulator.outputs.udid }}
         run: |
           set -euo pipefail
-          bounded() { local s=$1; shift; "$@" & local p=$!; ( sleep "$s"; kill -9 "$p" 2>/dev/null ) & local w=$!; local rc=0; wait "$p" || rc=$?; kill "$w" 2>/dev/null || true; return "$rc"; }
+          bounded() { local s=$1; shift; "$@" & local p=$!; ( sleep "$s"; kill -9 "$p" ) >/dev/null 2>&1 & local w=$!; local rc=0; wait "$p" || rc=$?; kill "$w" 2>/dev/null || true; return "$rc"; }
           start=$SECONDS
           bounded 180 xcrun simctl launch "$UDID" com.apple.Preferences
           echo "Settings launched in $((SECONDS - start)) s" | tee -a "$GITHUB_STEP_SUMMARY"

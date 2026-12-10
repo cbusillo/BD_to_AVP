@@ -34,6 +34,9 @@ class PlayerTestOutcomeTests(unittest.TestCase):
     def test_a_failed_run_with_no_recorded_test_failure_is_a_runner_failure(self) -> None:
         self.assertEqual(outcome_of({"result": "Failed", "testFailures": []}), RUNNER_FAILURE)
 
+    def test_a_run_where_every_test_skipped_is_not_a_pass(self) -> None:
+        self.assertEqual(outcome_of({"result": "Skipped", "testFailures": []}), RUNNER_FAILURE)
+
     def test_a_missing_result_bundle_has_no_summary(self) -> None:
         self.assertIsNone(read_summary(Path("/nonexistent/player-tests.xcresult")))
 

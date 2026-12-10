@@ -398,7 +398,8 @@ jobs:
           exit 1
 
   validate:
-    # The one required check. A lane that was not needed is skipped, which passes.
+    # The one required check. A lane that was not needed is skipped, which passes; a lane that was
+    # needed passes only if it ran and succeeded, so a cancelled run cannot pass it.
     needs: [lanes, checks, native, player]
     if: always()
     runs-on: ubuntu-latest
@@ -407,15 +408,19 @@ jobs:
       - name: Require every selected lane to have passed
         env:
           RESULTS: >-
-            ${{ needs.lanes.result }} ${{ needs.checks.result }}
-            ${{ needs.native.result }} ${{ needs.player.result }}
+            lanes:true:${{ needs.lanes.result }}
+            checks:true:${{ needs.checks.result }}
+            native:${{ needs.lanes.outputs.native }}:${{ needs.native.result }}
+            player:${{ needs.lanes.outputs.player }}:${{ needs.player.result }}
         run: |
           echo "lane results: $RESULTS"
-          for result in $RESULTS; do
-            case "$result" in
-              success|skipped) ;;
-              *) echo "A lane did not pass: $result" >&2; exit 1 ;;
-            esac
+          for lane in $RESULTS; do
+            IFS=: read -r name selected result <<< "$lane"
+            if [[ "$result" == success || ( "$selected" == false && "$result" == skipped ) ]]; then
+              continue
+            fi
+            echo "The $name lane did not pass: selected=$selected result=$result" >&2
+            exit 1
           done
 
       - name: Report pull request time against its budget
