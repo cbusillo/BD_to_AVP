@@ -1,91 +1,99 @@
-name: Simulator runtime probe
+name: Simulator probe
 
-# Temporary, never merged (cbusillo/BD_to_AVP#1229). Tests whether the runtime-mount
-# workaround from actions/runner-images#15374 makes visionOS simulators launch apps reliably.
+# Hosted xcode-27 simulators sometimes never boot or never launch an app
+# (https://github.com/actions/runner-images/issues/15374), so the player tests retry on a fresh
+# runner. This boots a bare simulator daily and reports on the tracking issue when an image
+# passes, so the retries can be removed. Delete this workflow together with them.
 
 "on":
-  push:
-    branches:
-      - work/1229-runtime-probe
+  schedule:
+    - cron: "23 10 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+env:
+  TRACKING_ISSUE: "1229"
+
 jobs:
   probe:
-    name: ${{ matrix.variant }} ${{ matrix.attempt }}
+    name: Boot and launch ${{ matrix.attempt }}
     runs-on: xcode-27
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        variant: [baseline, first-launch, newest-xcode]
-        attempt: [1, 2, 3]
+        attempt:
+          - 1
+          - 2
+          - 3
+    outputs:
+      image: ${{ steps.image.outputs.version }}
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.0.app/Contents/Developer
     steps:
-      - name: Choose Xcode
-        timeout-minutes: 3
-        env:
-          VARIANT: ${{ matrix.variant }}
-        run: |
-          set -euo pipefail
-          ls -d /Applications/Xcode*.app
-          if [[ "$VARIANT" == newest-xcode ]]; then
-            xcode="$(ls -d /Applications/Xcode_27*.app | sort -V | tail -1)"
-          else
-            xcode=/Applications/Xcode_27.0.app
-          fi
-          echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
-          echo "xcode=$xcode" >> "$GITHUB_STEP_SUMMARY"
+      - name: Record the runner image
+        id: image
+        run: echo "version=${ImageVersion:-unknown}" | tee -a "$GITHUB_OUTPUT"
 
-      - name: Run Xcode first launch
-        if: matrix.variant != 'baseline'
-        timeout-minutes: 10
-        run: |
-          set -euo pipefail
-          xcodebuild -version
-          start=$SECONDS
-          sudo DEVELOPER_DIR="$DEVELOPER_DIR" xcodebuild -runFirstLaunch
-          echo "first launch: $((SECONDS - start)) s" | tee -a "$GITHUB_STEP_SUMMARY"
-
-      - name: Record simulator runtimes
-        timeout-minutes: 3
-        run: |
-          xcodebuild -version
-          xcrun simctl runtime list -j | jq -c '.[] | select(.platformIdentifier | test("XR")) | {version, build, state, mountPath, deletable}' || true
-          xcrun simctl list runtimes | grep -i -E "vision|xros" || true
-
-      - name: Create and boot the simulator
-        id: create
+      - name: Create and boot a simulator
+        id: simulator
         timeout-minutes: 12
         run: |
           set -euo pipefail
           bounded() { local s=$1; shift; "$@" & local p=$!; ( sleep "$s"; kill -9 "$p" 2>/dev/null ) & local w=$!; local rc=0; wait "$p" || rc=$?; kill "$w" 2>/dev/null || true; return "$rc"; }
-          runtime_id="$(xcrun simctl list runtimes -j | jq -r '[.runtimes[] | select(.isAvailable == true) | select(.platform == "visionOS" or (.name | startswith("visionOS"))) | .identifier] | last // empty')"
-          device_type_id="$(xcrun simctl list devicetypes -j | jq -r '[.devicetypes[] | select(.name == "Apple Vision Pro") | .identifier] | first // empty')"
-          echo "runtime: $runtime_id" | tee -a "$GITHUB_STEP_SUMMARY"
+          runtime_id="$(bounded 60 xcrun simctl list runtimes -j | jq -r '
+            [.runtimes[]
+              | select(.isAvailable == true)
+              | select(.platform == "visionOS" or (.name | startswith("visionOS")))
+              | select((.version | split(".")[0] | tonumber) >= 26)
+              | .identifier]
+            | first // empty
+          ')"
+          device_type_id="$(bounded 60 xcrun simctl list devicetypes -j | jq -r '[.devicetypes[] | select(.name == "Apple Vision Pro") | .identifier] | first // empty')"
           udid="$(bounded 120 xcrun simctl create probe "$device_type_id" "$runtime_id")"
           echo "udid=$udid" >> "$GITHUB_OUTPUT"
           start=$SECONDS
           bounded 180 xcrun simctl boot "$udid"
           bounded 480 xcrun simctl bootstatus "$udid" -b
-          echo "boot: $((SECONDS - start)) s" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "$runtime_id booted in $((SECONDS - start)) s" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Launch Settings
-        timeout-minutes: 6
+        timeout-minutes: 5
         env:
-          UDID: ${{ steps.create.outputs.udid }}
+          UDID: ${{ steps.simulator.outputs.udid }}
         run: |
           set -euo pipefail
           bounded() { local s=$1; shift; "$@" & local p=$!; ( sleep "$s"; kill -9 "$p" 2>/dev/null ) & local w=$!; local rc=0; wait "$p" || rc=$?; kill "$w" 2>/dev/null || true; return "$rc"; }
           start=$SECONDS
-          rc=0
-          bounded 300 xcrun simctl launch "$UDID" com.apple.Preferences || rc=$?
-          echo "launch: $((SECONDS - start)) s, exit $rc" | tee -a "$GITHUB_STEP_SUMMARY"
-          exit "$rc"
+          bounded 180 xcrun simctl launch "$UDID" com.apple.Preferences
+          echo "Settings launched in $((SECONDS - start)) s" | tee -a "$GITHUB_STEP_SUMMARY"
 
-      - name: Record simulator runtimes after launch
-        if: always()
-        timeout-minutes: 3
+  report:
+    name: Report a healthy image
+    needs: probe
+    if: "!cancelled() && needs.probe.result == 'success'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Comment once per healthy image while the issue is open
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          IMAGE: ${{ needs.probe.outputs.image }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          xcrun simctl runtime list -j | jq -c '.[] | select(.platformIdentifier | test("XR")) | {version, state, mountPath}' || true
-          xcrun simctl list devices | grep -i probe || true
+          set -euo pipefail
+          marker="Simulator probe passed on xcode-27 image $IMAGE"
+          if [[ "$(gh issue view "$TRACKING_ISSUE" --json state --jq .state)" != "OPEN" ]]; then
+            echo "Issue $TRACKING_ISSUE is closed; nothing to report."
+            exit 0
+          fi
+          if gh issue view "$TRACKING_ISSUE" --json comments --jq '.comments[].body' | grep -qF "$marker"; then
+            echo "Already reported $IMAGE."
+            exit 0
+          fi
+          gh issue comment "$TRACKING_ISSUE" --body "$marker: 3 of 3 simulators booted and launched Settings ($RUN_URL). If the player attempts also stop retrying on this image, the retries can come out."

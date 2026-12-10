@@ -5,10 +5,13 @@ final class BDToAVPPlayerUITests: XCTestCase {
         continueAfterFailure = false
     }
 
-    func testLocationsReplaceAddMovieInTheSidebar() throws {
+    // One launch covers the library and the built-in stereo check: every app launch is a chance
+    // for a slow hosted simulator to stall (cbusillo/BD_to_AVP#1229).
+    func testLocationsSidebarAndPackedStereoCheckReturnToTheLibrary() throws {
         let app = XCUIApplication()
         app.launch()
 
+        // Locations replace Add Movie in the sidebar.
         let addLocation = app.buttons["add-location"]
         XCTAssertTrue(addLocation.waitForExistence(timeout: 30))
         XCTAssertTrue(addLocation.isHittable)
@@ -16,6 +19,23 @@ final class BDToAVPPlayerUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["built-in-stereo-checks-title"].waitForExistence(timeout: 30))
         XCTAssertFalse(app.buttons["Add Movie"].exists)
         attachScreenshot(named: "locations-sidebar")
+
+        // The packed stereo check uses the shared player controls and returns to the library.
+        let startButton = app.buttons["play-builtin:stereo-check-sbs"]
+        XCTAssertTrue(startButton.waitForExistence(timeout: 10))
+        XCTAssertTrue(startButton.isHittable)
+        startButton.tap()
+
+        let done = app.buttons["player-done"]
+        let controlsAppeared = done.waitForExistence(timeout: 30)
+        attachScreenshot(named: "packed-stereo-controls-after-opening")
+        XCTAssertTrue(controlsAppeared, app.debugDescription)
+        XCTAssertTrue(waitForHittable(done, timeout: 10))
+        XCTAssertTrue(app.buttons["player-surface"].exists)
+        sleep(5)
+        XCTAssertTrue(done.isHittable)
+        done.tap()
+        XCTAssertTrue(startButton.waitForExistence(timeout: 10))
     }
 
     func testSeededMovieDetailsAndPlaybackFlow() throws {
@@ -159,30 +179,6 @@ final class BDToAVPPlayerUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [leftCinema], timeout: 10), .completed)
 
         app.buttons["player-done"].tap()
-    }
-
-    func testPackedStereoUsesSharedControlsAndReturnsToTheLibrary() throws {
-        let app = XCUIApplication()
-        app.launch()
-        app.buttons["source-on-my-vision-pro"].tap()
-
-        XCTAssertTrue(app.staticTexts["built-in-stereo-checks-title"].waitForExistence(timeout: 10))
-
-        let startButton = app.buttons["play-builtin:stereo-check-sbs"]
-        XCTAssertTrue(startButton.waitForExistence(timeout: 10))
-        XCTAssertTrue(startButton.isHittable)
-        startButton.tap()
-
-        let done = app.buttons["player-done"]
-        let controlsAppeared = done.waitForExistence(timeout: 30)
-        attachScreenshot(named: "packed-stereo-controls-after-opening")
-        XCTAssertTrue(controlsAppeared, app.debugDescription)
-        XCTAssertTrue(waitForHittable(done, timeout: 10))
-        XCTAssertTrue(app.buttons["player-surface"].exists)
-        sleep(5)
-        XCTAssertTrue(done.isHittable)
-        done.tap()
-        XCTAssertTrue(startButton.waitForExistence(timeout: 10))
     }
 
     private func attachScreenshot(named name: String) {

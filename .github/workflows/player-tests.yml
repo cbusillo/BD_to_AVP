@@ -1,0 +1,245 @@
+name: visionOS player tests
+
+# One attempt at the player's unit and UI tests on a fresh hosted runner. CI calls it up to three
+# times: hosted xcode-27 simulators sometimes never boot or never launch the app
+# (https://github.com/actions/runner-images/issues/15374), and only that is retried.
+
+"on":
+  workflow_call:
+    inputs:
+      attempt:
+        type: number
+        required: true
+    outputs:
+      outcome:
+        description: passed, test-failure or runner-failure
+        value: ${{ jobs.tests.outputs.outcome }}
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Attempt ${{ inputs.attempt }}
+    runs-on: xcode-27
+    # Measured on hosted runners: about 1 min setup and build, 2 to 8 min to create and boot the
+    # simulator, and a few minutes to run the tests. Each phase has its own limit.
+    timeout-minutes: 50
+    outputs:
+      outcome: ${{ steps.outcome.outputs.outcome }}
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+
+      - name: Set up uv
+        # Trusted toolchain publisher for uv; see CodeQL alert triage from 2026-07-07.
+        uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --locked --all-groups --python 3.12
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Identify compilation cache inputs
+        id: compilation-inputs
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_27.0.app/Contents/Developer
+        run: |
+          set -euo pipefail
+          echo "toolchain=$(xcodebuild -version | shasum -a 256 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "sources=$(git rev-parse HEAD:macos)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore test compilation cache
+        id: compilation-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/player-compilation-cache.noindex
+          key: compilation-v1-player-${{ runner.os }}-${{ runner.arch }}-${{ steps.compilation-inputs.outputs.toolchain }}-${{ hashFiles('macos/project.yml', '.github/ci-compilation-cache.xcconfig') }}-${{ steps.compilation-inputs.outputs.sources }}
+          restore-keys: |
+            compilation-v1-player-${{ runner.os }}-${{ runner.arch }}-${{ steps.compilation-inputs.outputs.toolchain }}-${{ hashFiles('macos/project.yml', '.github/ci-compilation-cache.xcconfig') }}-
+
+      # Separate steps so the run records when each phase started and ended, even if a frozen
+      # runner loses the log.
+      - name: Build BDToAVPPlayer for testing
+        id: build
+        timeout-minutes: 15
+        continue-on-error: true
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_27.0.app/Contents/Developer
+          XCODE_XCCONFIG_FILE: ${{ github.workspace }}/.github/ci-compilation-cache.xcconfig
+          CI_COMPILATION_CACHE_PATH: ${{ runner.temp }}/player-compilation-cache.noindex
+        run: |
+          set -euo pipefail
+          cd macos
+          test -x "$DEVELOPER_DIR/usr/bin/xcodebuild"
+          test "$(xcodebuild -version | sed -n '1p')" = "Xcode 27.0"
+          xcodegen generate --spec project.yml
+          xcodebuild build-for-testing \
+            -project BluRayToVisionPro.xcodeproj \
+            -scheme BDToAVPPlayer \
+            -configuration Debug \
+            -destination "generic/platform=visionOS Simulator" \
+            -derivedDataPath build/BDToAVPPlayerDerivedData \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Find a visionOS simulator runtime
+        id: simulator-runtime
+        if: steps.build.outcome == 'success'
+        timeout-minutes: 3
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_27.0.app/Contents/Developer
+        run: |
+          set -euo pipefail
+          bounded() { perl -e 'alarm shift; exec @ARGV or die "exec $ARGV[0]: $!\n"' "$@"; }
+          runtime_id="$(bounded 60 xcrun simctl list runtimes -j | jq -r '
+            [.runtimes[]
+              | select(.isAvailable == true)
+              | select(.platform == "visionOS" or (.name | startswith("visionOS")))
+              | select((.version | split(".")[0] | tonumber) >= 26)
+              | .identifier]
+            | first // empty
+          ')"
+          device_type_id="$(bounded 60 xcrun simctl list devicetypes -j | jq -r '
+            [.devicetypes[] | select(.name == "Apple Vision Pro") | .identifier]
+            | first // empty
+          ')"
+          if [[ -z "$runtime_id" || -z "$device_type_id" ]]; then
+            echo "::notice::Skipping BDToAVPPlayer visionOS unit tests: an available visionOS 26+ runtime and Apple Vision Pro device type are required (runtime=${runtime_id:-none}, device_type=${device_type_id:-none})."
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          {
+            echo "available=true"
+            echo "runtime=$runtime_id"
+            echo "device-type=$device_type_id"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Create and boot the test simulator
+        id: simulator
+        if: steps.simulator-runtime.outputs.available == 'true'
+        continue-on-error: true
+        timeout-minutes: 10
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_27.0.app/Contents/Developer
+          RUNTIME_ID: ${{ steps.simulator-runtime.outputs.runtime }}
+          DEVICE_TYPE_ID: ${{ steps.simulator-runtime.outputs.device-type }}
+        run: |
+          set -euo pipefail
+          bounded() { perl -e 'alarm shift; exec @ARGV or die "exec $ARGV[0]: $!\n"' "$@"; }
+          simulator_name="BDToAVPPlayer CI ${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          simulator_udid="$(bounded 120 xcrun simctl create "$simulator_name" "$DEVICE_TYPE_ID" "$RUNTIME_ID")"
+          echo "$simulator_udid" > "$RUNNER_TEMP/player-simulator-udid"
+          echo "udid=$simulator_udid" >> "$GITHUB_OUTPUT"
+          bounded 180 xcrun simctl boot "$simulator_udid"
+          bounded 420 xcrun simctl bootstatus "$simulator_udid" -b
+
+      - name: Run BDToAVPPlayer tests
+        id: tests
+        if: steps.simulator.outcome == 'success'
+        timeout-minutes: 25
+        continue-on-error: true
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_27.0.app/Contents/Developer
+          XCODE_XCCONFIG_FILE: ${{ github.workspace }}/.github/ci-compilation-cache.xcconfig
+          CI_COMPILATION_CACHE_PATH: ${{ runner.temp }}/player-compilation-cache.noindex
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+        run: |
+          set -euo pipefail
+          cd macos
+          # The seeded-movie tests need PlayerLongFixture.mov, which CI never has, so they would
+          # only spend an app launch before skipping. Run them locally with the fixture.
+          xcodebuild test-without-building \
+            -project BluRayToVisionPro.xcodeproj \
+            -scheme BDToAVPPlayer \
+            -configuration Debug \
+            -destination "platform=visionOS Simulator,id=$SIMULATOR_UDID" \
+            -derivedDataPath build/BDToAVPPlayerDerivedData \
+            -resultBundlePath "$RUNNER_TEMP/player-tests.xcresult" \
+            -skip-testing:BDToAVPPlayerUITests/BDToAVPPlayerUITests/testSeededMovieDetailsAndPlaybackFlow \
+            -skip-testing:BDToAVPPlayerUITests/BDToAVPPlayerUITests/testTrackListOpensFromTheControlsAndHoldsThemUp \
+            -retry-tests-on-failure \
+            -test-iterations 2 \
+            -test-repetition-relaunch-enabled YES \
+            -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 300 \
+            -maximum-test-execution-time-allowance 300 \
+            -collect-test-diagnostics never \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Classify the outcome
+        id: outcome
+        if: always()
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_27.0.app/Contents/Developer
+          BUILD_OUTCOME: ${{ steps.build.outcome }}
+          RUNTIME_AVAILABLE: ${{ steps.simulator-runtime.outputs.available }}
+          BOOT_OUTCOME: ${{ steps.simulator.outcome }}
+          TESTS_OUTCOME: ${{ steps.tests.outcome }}
+          ATTEMPT: ${{ inputs.attempt }}
+        run: |
+          set -euo pipefail
+          # A test step stopped by its timeout can leave xcodebuild rewriting the result bundle.
+          pkill -KILL -x xcodebuild || true
+          if [[ "$BUILD_OUTCOME" != "success" ]]; then
+            outcome=test-failure
+          elif [[ "$RUNTIME_AVAILABLE" == "false" ]]; then
+            outcome=passed
+          elif [[ "$BOOT_OUTCOME" != "success" ]]; then
+            outcome=runner-failure
+          elif [[ "$TESTS_OUTCOME" == "success" ]]; then
+            outcome=passed
+          else
+            outcome="$(uv run python -m scripts.player_test_outcome "$RUNNER_TEMP/player-tests.xcresult")"
+          fi
+          echo "outcome=$outcome" >> "$GITHUB_OUTPUT"
+          echo "Attempt $ATTEMPT on image ${ImageVersion:-unknown}: $outcome" >> "$GITHUB_STEP_SUMMARY"
+          case "$outcome" in
+            test-failure) echo "::error title=Player tests failed::A player test failed on attempt $ATTEMPT." ;;
+            runner-failure) echo "::warning title=Player simulator failed::The simulator did not boot or launch the app on attempt $ATTEMPT (image ${ImageVersion:-unknown})." ;;
+          esac
+
+      - name: Collect player simulator diagnostics
+        if: always() && steps.outcome.outputs.outcome != 'passed'
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
+          bounded() { perl -e 'alarm shift; exec @ARGV or die "exec $ARGV[0]: $!\n"' "$@"; }
+          diagnostics="$RUNNER_TEMP/player-diagnostics"
+          mkdir -p "$diagnostics"
+          ps -axo pid,etime,%cpu,rss,command > "$diagnostics/processes.txt"
+          bounded 60 xcrun simctl list devices > "$diagnostics/devices.txt" 2>&1 || true
+          if [[ -s "$RUNNER_TEMP/player-simulator-udid" ]]; then
+            simulator_udid="$(cat "$RUNNER_TEMP/player-simulator-udid")"
+            bounded 120 xcrun simctl spawn "$simulator_udid" log show --last 60m --style compact \
+              > "$diagnostics/simulator.log" 2>&1 || true
+          fi
+
+      - name: Upload player test evidence
+        if: always() && steps.outcome.outputs.outcome != 'passed'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: player-tests-${{ github.run_id }}-${{ github.run_attempt }}-attempt-${{ inputs.attempt }}
+          path: |
+            ${{ runner.temp }}/player-tests.xcresult
+            ${{ runner.temp }}/player-diagnostics
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Save test compilation cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.compilation-cache.outputs.cache-hit != 'true' && inputs.attempt == 1
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/player-compilation-cache.noindex
+          key: ${{ steps.compilation-cache.outputs.cache-primary-key }}

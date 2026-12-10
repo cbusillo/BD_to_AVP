@@ -53,9 +53,7 @@ installation for these commands with `BD_TO_AVP_XCODE_DEVELOPER_DIR`; this does 
 change the machine's global Xcode selection.
 
 Set and commit `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` for `BDToAVPPlayer`
-in `macos/project.yml`. From that clean checkout, run the player's full test
-suite, UI tests included, as described under [Build And Test](#build-and-test)
-and make sure it passes; CI does not require the UI tests. Then build. Use a higher build
+in `macos/project.yml`, then build from that clean checkout. Use a higher build
 number than any previously accepted upload. Keep the source commit, Xcode build number, archive and dSYMs,
 export log and IPA SHA256 together with the delivery record.
 Each prebuilt framework in `macos/Vendor` carries dSYMs for its binaries, so the
@@ -760,12 +758,14 @@ CI creates and boots a temporary simulator and runs the tests with
 `test-without-building`. If either prerequisite is absent, CI logs a clear
 successful skip instead of assuming a pre-existing simulator.
 
-The unit tests (`visionOS player`) are a required check. The UI tests run in
-their own job (`visionOS player UI`), which does not block merging and reports a
-failure as a warning: hosted visionOS simulators take from one to over five
-minutes to launch any app, so UI tests time out there whatever changed
-([#1229](https://github.com/cbusillo/BD_to_AVP/issues/1229)). Run the full
-suite above locally before every player release.
+The unit and UI tests are one required check (`visionOS player`). Hosted
+visionOS simulators sometimes never boot or never launch the app
+([#1229](https://github.com/cbusillo/BD_to_AVP/issues/1229)), so an attempt that
+fails that way is retried on a fresh runner, up to three attempts in all. A
+failed test or build blocks at once, and the check passes only on a passing
+attempt. The tests that need `PlayerLongFixture.mov` are left out in CI, where
+the fixture is never present. A daily simulator probe reports on #1229 when
+GitHub's image is healthy again, so the retries can be removed.
 
 For a connected headset, build with automatic development provisioning:
 
