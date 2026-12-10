@@ -113,7 +113,7 @@ def verify_binary(product: str, binary: Path, provenance: BuildProvenance) -> No
             raise RuntimeError(f"{product} links a non-system library: {library}")
     build_version = subprocess.check_output(["vtool", "-show-build", str(binary)], text=True)
     if f"minos {provenance.minimum_macos}" not in build_version:
-        raise RuntimeError(f"{product} minimum macOS version is not {provenance.minimum_macos}")
+        raise RuntimeError(f"{product} minimum macOS is not {provenance.minimum_macos}:\n{build_version}")
     if "arm64" not in subprocess.check_output(["file", str(binary)], text=True):
         raise RuntimeError(f"{product} is not an arm64 executable")
 

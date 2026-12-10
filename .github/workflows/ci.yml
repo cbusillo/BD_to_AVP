@@ -29,6 +29,7 @@ jobs:
     outputs:
       native: ${{ steps.lanes.outputs.native }}
       player: ${{ steps.lanes.outputs.player }}
+      reproduce: ${{ steps.lanes.outputs.reproduce }}
       started: ${{ steps.started.outputs.epoch }}
     steps:
       - name: Record when CI started
@@ -242,6 +243,7 @@ jobs:
         run: uv sync --locked --all-groups --python 3.12
 
       - name: Rebuild bundled edge264 with release toolchain
+        if: needs.lanes.outputs.reproduce == 'true'
         env:
           DEVELOPER_DIR: /Applications/Xcode_27.0.app/Contents/Developer
         run: |
@@ -249,6 +251,7 @@ jobs:
           cmp bd_to_avp/bin/edge264_test "$RUNNER_TEMP/edge264_test"
 
       - name: Rebuild bundled Swift tools with release toolchain
+        if: needs.lanes.outputs.reproduce == 'true'
         env:
           DEVELOPER_DIR: /Applications/Xcode_27.0.app/Contents/Developer
         run: |
