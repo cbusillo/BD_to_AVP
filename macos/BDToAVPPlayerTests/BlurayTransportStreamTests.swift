@@ -181,7 +181,7 @@ final class BlurayTransportStreamTests: XCTestCase {
     }
 
     func testRealDiscImageSelectsTheMainTitleAndDeliversStereoFrames() throws {
-        try RealBluraySource.read(environment: "BD_TO_AVP_RAINFOREST_ISO") {
+        try RealBluraySource.read(environment: "BD_TO_AVP_OCEAN_DREAMS_ISO") {
             try BlurayDiscSource(path: $0.path, container: .discImage)
         }
     }
