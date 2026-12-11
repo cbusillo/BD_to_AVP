@@ -45,6 +45,7 @@ class ReleaseSmokeTests(unittest.TestCase):
                     ready = json.loads(worker.stdout.readline())
                     worker.send_signal(signal.SIGTERM)
                     output, errors = worker.communicate(timeout=10)
+                self.assertTrue(output.strip(), f"The worker exited without a reply. Its stderr:\n{errors}")
                 cancelled = json.loads(output)
                 self.assertEqual(errors, "")
                 self.assertEqual(ready["protocol_version"], version)
