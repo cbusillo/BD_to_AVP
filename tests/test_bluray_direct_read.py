@@ -23,12 +23,12 @@ from bd_to_avp.process_runner import ProcessOutputSnapshot, ProcessResult
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
-RAINFOREST_ISO_ENV = "BD_TO_AVP_RAINFOREST_ISO"
-RAINFOREST_MAIN_CLIP = "00007"
-RAINFOREST_MAIN_PLAYLIST = "1005"
-RAINFOREST_SHORT_TITLE_ID = "bluray:5"
-# Decoded frames of the first 100 Rainforest stereo pairs.
-RAINFOREST_FIRST_100_FRAME_LINES_SHA256 = "186a33d0a66c39619b94d354f77fbe364ee24c2e441ee25d90a8902b75199166"
+OCEAN_DREAMS_ISO_ENV = "BD_TO_AVP_OCEAN_DREAMS_ISO"
+OCEAN_DREAMS_MAIN_CLIP = "00022"
+OCEAN_DREAMS_MAIN_PLAYLIST = "22"
+OCEAN_DREAMS_SHORT_TITLE_ID = "bluray:3"
+# Decoded frames of the first 100 Ocean Dreams stereo pairs.
+OCEAN_DREAMS_FIRST_100_FRAME_LINES_SHA256 = "84dbb4cb20f0b0f507bc252074aa4ba3617af88f62046ffd46df176a9920e84d"
 
 
 def make_stream(pid: int, coding_type: int, language: str | None) -> dict[str, object]:
@@ -393,16 +393,16 @@ def framemd5_frame_lines_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-@unittest.skipUnless(os.environ.get(RAINFOREST_ISO_ENV), f"Set {RAINFOREST_ISO_ENV} to run real-media tests")
-class RainforestDirectReadTests(unittest.TestCase):
+@unittest.skipUnless(os.environ.get(OCEAN_DREAMS_ISO_ENV), f"Set {OCEAN_DREAMS_ISO_ENV} to run real-media tests")
+class OceanDreamsDirectReadTests(unittest.TestCase):
     source_path: Path
     reader: Path
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.source_path = Path(os.environ[RAINFOREST_ISO_ENV])
+        cls.source_path = Path(os.environ[OCEAN_DREAMS_ISO_ENV])
         if not cls.source_path.is_file():
-            raise unittest.SkipTest(f"Rainforest ISO is unavailable: {cls.source_path}")
+            raise unittest.SkipTest(f"Ocean Dreams ISO is unavailable: {cls.source_path}")
         cls.reader = REPOSITORY_ROOT / "bd_to_avp/bin/bd3d_reader"
 
     def test_reader_lists_the_main_feature_as_one_readable_clip(self) -> None:
@@ -412,68 +412,70 @@ class RainforestDirectReadTests(unittest.TestCase):
         listing = json.loads(result.stdout)
 
         main = next(title for title in listing["titles"] if title["main_feature"])
-        self.assertEqual((main["clip_id"], main["readable"]), (RAINFOREST_MAIN_CLIP, True))
-        self.assertEqual([stream["language"] for stream in main["audio"]], ["deu", "eng"])
+        self.assertEqual((main["clip_id"], main["readable"]), (OCEAN_DREAMS_MAIN_CLIP, True))
+        self.assertEqual([stream["language"] for stream in main["audio"]], ["deu"])
 
-    def test_reader_video_decodes_to_the_rainforest_frames_and_sidecar_keeps_every_audio_track(self) -> None:
+    def test_reader_video_decodes_to_the_ocean_dreams_frames_and_sidecar_keeps_every_audio_track(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             sidecar = Path(temporary_directory) / "sidecar.ts"
             framemd5 = Path(temporary_directory) / "first-100.framemd5"
-            reader = subprocess.Popen(
-                [
-                    str(self.reader),
-                    "stream",
-                    str(self.source_path),
-                    RAINFOREST_MAIN_PLAYLIST,
-                    "--sidecar",
-                    str(sidecar),
-                    "--audio",
-                    "4352,4353",
-                    "--maximum-pairs",
-                    "116",
-                ],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-            )
-            assert reader.stdout is not None
-            edge264 = subprocess.Popen(
-                [str(config.EDGE264_TEST_PATH), "-", "-Osk"],
-                stdin=reader.stdout,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-            )
-            reader.stdout.close()
-            assert edge264.stdout is not None
-            ffmpeg = subprocess.run(
-                [
-                    str(config.FFMPEG_PATH),
-                    "-hide_banner",
-                    "-loglevel",
-                    "error",
-                    "-f",
-                    "yuv4mpegpipe",
-                    "-i",
-                    "pipe:0",
-                    "-frames:v",
-                    "100",
-                    "-f",
-                    "framemd5",
-                    "-y",
-                    str(framemd5),
-                ],
-                stdin=edge264.stdout,
-                capture_output=True,
-                check=False,
-                timeout=120,
-            )
-            edge264.stdout.close()
-            edge264_stderr = edge264.communicate(timeout=30)[1]
-            reader_stderr = reader.communicate(timeout=30)[1]
+            video = Path(temporary_directory) / "video.mvc"
+            with video.open("wb") as video_file:
+                reader = subprocess.run(
+                    [
+                        str(self.reader),
+                        "stream",
+                        str(self.source_path),
+                        OCEAN_DREAMS_MAIN_PLAYLIST,
+                        "--sidecar",
+                        str(sidecar),
+                        "--audio",
+                        "4352",
+                        "--maximum-pairs",
+                        "116",
+                    ],
+                    stdout=video_file,
+                    stderr=subprocess.PIPE,
+                    check=False,
+                    timeout=120,
+                )
+            self.assertEqual(reader.returncode, 0, reader.stderr.decode())
+            with video.open("rb") as video_file:
+                edge264 = subprocess.Popen(
+                    [str(config.EDGE264_TEST_PATH), "-", "-Osk"],
+                    stdin=video_file,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                )
+                assert edge264.stdout is not None
+                ffmpeg = subprocess.run(
+                    [
+                        str(config.FFMPEG_PATH),
+                        "-hide_banner",
+                        "-loglevel",
+                        "error",
+                        "-f",
+                        "yuv4mpegpipe",
+                        "-i",
+                        "pipe:0",
+                        "-frames:v",
+                        "100",
+                        "-f",
+                        "framemd5",
+                        "-y",
+                        str(framemd5),
+                    ],
+                    stdin=edge264.stdout,
+                    capture_output=True,
+                    check=False,
+                    timeout=120,
+                )
+                edge264.stdout.close()
+                edge264_stderr = edge264.communicate(timeout=30)[1]
 
             self.assertEqual(ffmpeg.returncode, 0, ffmpeg.stderr.decode())
             self.assertIn(edge264.returncode, {0, -signal.SIGPIPE}, edge264_stderr.decode())
-            self.assertIn(reader.returncode, {0, -signal.SIGPIPE}, reader_stderr.decode())
-            self.assertEqual(framemd5_frame_lines_sha256(framemd5), RAINFOREST_FIRST_100_FRAME_LINES_SHA256)
+            self.assertEqual(framemd5_frame_lines_sha256(framemd5), OCEAN_DREAMS_FIRST_100_FRAME_LINES_SHA256)
 
             probe = json.loads(
                 subprocess.run(
@@ -488,10 +490,7 @@ class RainforestDirectReadTests(unittest.TestCase):
             for stream in probe["streams"]
             if stream["codec_type"] == "audio"
         ]
-        self.assertEqual(
-            audio,
-            [("dts", "DTS-HD MA", "deu"), ("dts", "DTS", "deu"), ("dts", "DTS-HD MA", "eng"), ("dts", "DTS", "eng")],
-        )
+        self.assertEqual(audio, [("dts", "DTS", "deu")])
 
     def test_short_title_converts_without_makemkv(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory, ExitStack() as stack:
@@ -515,7 +514,7 @@ class RainforestDirectReadTests(unittest.TestCase):
                 stack.enter_context(patch.object(config, name, value))
             config.configure_tool_environment()
 
-            final_path = process.start_process(selected_title_id=RAINFOREST_SHORT_TITLE_ID)
+            final_path = process.start_process(selected_title_id=OCEAN_DREAMS_SHORT_TITLE_ID)
 
             assert final_path is not None
             probe = json.loads(
@@ -538,8 +537,8 @@ class RainforestDirectReadTests(unittest.TestCase):
         video = [stream for stream in probe["streams"] if stream["codec_type"] == "video"]
         audio = [stream["tags"]["language"] for stream in probe["streams"] if stream["codec_type"] == "audio"]
         self.assertEqual([stream["codec_name"] for stream in video], ["hevc"])
-        self.assertEqual(audio, ["deu", "deu"])
-        self.assertAlmostEqual(float(probe["format"]["duration"]), 60.06, delta=1.0)
+        self.assertEqual(audio, ["deu"])
+        self.assertAlmostEqual(float(probe["format"]["duration"]), 75.53, delta=1.0)
 
 
 class TrueHDCoreLanguageTests(unittest.TestCase):
