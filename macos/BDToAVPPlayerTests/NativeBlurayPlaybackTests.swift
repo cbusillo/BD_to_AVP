@@ -74,14 +74,13 @@ final class NativeBlurayPlaybackTests: XCTestCase {
         }
     }
 
-    /// The Rainforest audio fixture starts at this PTS, its title's first video PTS; the tests
-    /// move it to time zero.
+    /// The generated DTS-HD audio fixture starts at this PTS; the tests move it to time zero.
     static let originPTS: UInt64 = 48_754
 
-    /// Rainforest's German and English DTS-HD MA tracks: 24 core frames of 960 ticks each per
-    /// track, repeated back to back so the audio spans the whole test title.
-    private func rainforestAudio(repeats: Int = 12) throws -> [BluRayPESPacket] {
-        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "rainforest-dts-hd-ma-deu-eng", withExtension: "m2ts"))
+    /// Two generated DTS-HD MA tracks: 24 core frames of 960 ticks each per track, repeated back
+    /// to back so the audio spans the whole test title.
+    private func dtsHDAudio(repeats: Int = 12) throws -> [BluRayPESPacket] {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "generated-dts-hd-two-tracks", withExtension: "m2ts"))
         var reader = TransportStreamPESReader(pids: [0x1100, 0x1101])
         let packets = reader.append(try Data(contentsOf: url)) + reader.finish()
         return (0..<repeats).flatMap { repeatIndex in
@@ -169,7 +168,7 @@ final class NativeBlurayPlaybackTests: XCTestCase {
     }
 
     func testPlaysARealAudioTrackOnTheVideoClock() throws {
-        let playback = makePlayback(try FixtureSource(repetitions: 9, audio: try rainforestAudio()))
+        let playback = makePlayback(try FixtureSource(repetitions: 9, audio: try dtsHDAudio()))
         XCTAssertEqual(playback.audioTracks.map(\.id), [0x1100, 0x1101])
         playback.start()
         XCTAssertTrue(waitUntil(15) { playback.status.hasEnded }, "status \(playback.status)")
@@ -189,7 +188,7 @@ final class NativeBlurayPlaybackTests: XCTestCase {
     func testAudioThatCannotBeDecodedIsReportedWhileVideoPlaysOn() throws {
         // Keep each DTS core frame's sync word and header, so it is parsed and sent to the
         // decoder, but damage everything after the header.
-        let damaged = try rainforestAudio().map { packet -> BluRayPESPacket in
+        let damaged = try dtsHDAudio().map { packet -> BluRayPESPacket in
             guard packet.streamIDExtension == 0x71 else { return packet }
             var bytes = [UInt8](packet.payload)
             for frame in DTSCoreFrameParser.frames(in: packet.payload) {
@@ -224,7 +223,7 @@ final class NativeBlurayPlaybackTests: XCTestCase {
         // 30 repetitions of eight frames: 10 s, of which the first 15 s ahead is not all loaded.
         var configuration = NativeBlurayPlayback.Configuration()
         configuration.buffer.aheadTarget = 2
-        let source = try FixtureSource(repetitions: 30, audio: try rainforestAudio(repeats: 40))
+        let source = try FixtureSource(repetitions: 30, audio: try dtsHDAudio(repeats: 40))
         let playback = makePlayback(source, configuration: configuration)
         playback.start()
         XCTAssertTrue(waitUntil(10) { playback.status.currentTime > 0.3 })
