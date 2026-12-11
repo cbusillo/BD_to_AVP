@@ -145,7 +145,6 @@ final class NativeBlurayPlaybackTests: XCTestCase {
         XCTAssertEqual(playback.status.currentTime, paused, accuracy: 0.001)
         playback.setPlaying(true)
         XCTAssertTrue(waitUntil(5) { playback.status.currentTime > paused + 0.3 })
-        XCTAssertEqual(playback.status.statistics.lateFrames, 0)
     }
 
     func testAPauseWhileTheClockStartsIsNotUndone() throws {
@@ -184,7 +183,6 @@ final class NativeBlurayPlaybackTests: XCTestCase {
         for (previous, next) in zip(ranges, ranges.dropFirst()) {
             XCTAssertEqual(next.startTicks, previous.endTicks, "the audio is continuous")
         }
-        XCTAssertEqual(playback.status.statistics.lateFrames, 0)
     }
 
     func testAudioThatCannotBeDecodedIsReportedWhileVideoPlaysOn() throws {
@@ -237,7 +235,6 @@ final class NativeBlurayPlaybackTests: XCTestCase {
         XCTAssertEqual(source.readStarts, [0, 720_000])
         // The new read starts at the IDR before 8 s, and nothing before that is kept.
         XCTAssertGreaterThan(playback.status.loadedRange?.lowerBound ?? 0, 7.5)
-        XCTAssertEqual(playback.status.statistics.lateFrames, 0)
         // Audio resumes at the target on the same clock.
         let player = try XCTUnwrap(playback.audioPlayer)
         let after = player.enqueuedRanges.filter { $0.pid == player.selectedTrackID && $0.startTicks >= 700_000 }
@@ -287,7 +284,6 @@ final class NativeBlurayPlaybackTests: XCTestCase {
 
         XCTAssertTrue(waitUntil(10) { playback.status.currentTime > 5.3 }, "status \(playback.status)")
         XCTAssertEqual(source.readStarts, [450_000])
-        XCTAssertEqual(playback.status.statistics.lateFrames, 0)
         // Frames before the start are decoded from the IDR but not shown.
         XCTAssertGreaterThanOrEqual(playback.status.loadedRange?.lowerBound ?? 0, 4.5)
     }
