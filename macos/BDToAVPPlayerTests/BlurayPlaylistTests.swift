@@ -3,19 +3,14 @@ import XCTest
 
 /// Titles made of several clips (#1142). A title plays its playlist's items up to the first
 /// non-seamless connection, which on both discs below comes before a short trailing clip; the
-/// boundary fixtures still exercise how the reader joins two clips. The fixtures are cut from real discs, read through
-/// libbluray and libudfread from the disc images, which are never mounted. A cut keeps whole TS
-/// packets, in file order, of the PES packets in a time window:
+/// boundary tests still exercise how the reader joins two clips. The playlists and clip
+/// information files are as they are on the discs. The clips themselves are synthetic, built at
+/// those discs' times and frame rate:
 ///
 /// - Ocean Dreams 3D (2013), playlist 00022: clip 00022 from 1,048,560 for 5,630.875 s, then clip
-///   00052 from 1,048,560 at playlist time 506,778,772. `oceandreams-clip1-tail` is clip 00022's
-///   video from its last random access unit to its end, with its last audio (PID 0x1100, DTS).
-///   `oceandreams-clip2-head` is the first half second of clip 00052, whose audio is DTS-HD MA.
+///   00052 from 1,048,560 at playlist time 506,778,772.
 /// - Fast X (2023), playlist 00000: clip 00000 from 54,090,090, a second after it starts, then
 ///   clip 00002 (from 54,000,000, 1.001 s, no audio) at playlist time 760,449,690.
-///   `fastx-clip1-head` is clip 00000's first 1.25 s of video, with audio PID 0x1102 (E-AC-3) from
-///   0.3 s before the playlist item starts. `fastx-clip2` is clip 00002's whole SSIF.
-/// - The playlists and clip information files, as they are on the discs.
 final class BlurayPlaylistTests: XCTestCase {
     private static let frameTicks: ClosedRange<UInt64> = 3_753...3_754
 
@@ -100,20 +95,23 @@ final class BlurayPlaylistTests: XCTestCase {
         let tail = CollectingPacketSink()
         let head = CollectingPacketSink()
 
+        let inTime: UInt64 = 1_048_560
+        let tailPTS = Array((1...12).map { inTime + boundary - Self.ticks(frames: $0) }.reversed())
+        let audioTail = (1...6).map { inTime + boundary - UInt64($0) * 960 }.reversed()
         _ = try BlurayTransportStream.demux(
-            try fixture("oceandreams-clip1-tail", "m2ts"),
+            clip(tailPTS, audio: (0x1100, Array(audioTail))),
             segment: segment(inTime: 1_048_560, duration: boundary, playlistTime: 0),
             audioTrackIDs: [0x1100],
             into: tail
         )
         _ = try BlurayTransportStream.demux(
-            try fixture("oceandreams-clip2-head", "m2ts"),
+            clip(Self.cadence(from: inTime, count: 12), audio: (0x1100, (0..<20).map { inTime + UInt64($0) * 960 })),
             segment: segment(inTime: 1_048_560, duration: 1_077_326, playlistTime: boundary),
             audioTrackIDs: [0x1100],
             into: head
         )
 
-        XCTAssertEqual(tail.video.first?.isRandomAccess, true, "The cut starts at an I picture, not an IDR")
+        XCTAssertEqual(tail.video.first?.isRandomAccess, true, "The clip starts at an I picture, not an IDR")
         XCTAssertEqual(head.video.first?.isRandomAccess, true)
         XCTAssertEqual(head.video.first?.pts, boundary)
         XCTAssertTrue(tail.video.allSatisfy { $0.pts < boundary })
@@ -139,7 +137,14 @@ final class BlurayPlaylistTests: XCTestCase {
         let first = CollectingPacketSink()
         let unsegmented = CollectingPacketSink()
         let second = CollectingPacketSink()
-        let firstData = try fixture("fastx-clip1-head", "m2ts")
+        // A second of the clip before the item, then the item's first 1.25 s from its I picture at
+        // `inTime`, with E-AC-3 audio on 0x1102 from 0.3 s before the item. The clip information's
+        // entry point is that picture's PTS rounded down to 512 ticks.
+        let firstData = clip(
+            Self.cadence(from: inTime - Self.ticks(frames: 24), count: 24) + Self.cadence(from: inTime, count: 30),
+            randomAccess: [inTime - Self.ticks(frames: 24), inTime],
+            audio: (0x1102, (0..<45).map { inTime - 27_000 + UInt64($0) * 2_880 })
+        )
 
         _ = try BlurayTransportStream.demux(
             firstData,
@@ -149,7 +154,7 @@ final class BlurayPlaylistTests: XCTestCase {
         )
         _ = try BlurayTransportStream.demux(firstData, audioTrackIDs: [0x1102], into: unsegmented)
         _ = try BlurayTransportStream.demux(
-            try fixture("fastx-clip2", "m2ts"),
+            clip(Self.cadence(from: 54_000_000, count: 24)),
             segment: segment(inTime: 54_000_000, duration: 90_090, playlistTime: secondClip),
             into: second
         )
@@ -289,6 +294,34 @@ final class BlurayPlaylistTests: XCTestCase {
     private static let iSlice = Data([0, 0, 0, 1, 0x21, 0x88]) + Data(repeating: 0xAB, count: 200)
     private static let pSlice = Data([0, 0, 0, 1, 0x41, 0x9A]) + Data(repeating: 0xCD, count: 40)
     private static let dependent = Data([0, 0, 0, 1, 0x14]) + Data(repeating: 0xEF, count: 100)
+    private static let audioFrame = Data([0x7F, 0xFE, 0x80, 0x01]) + Data(repeating: 0, count: 60)
+
+    /// Presentation ticks of `frames` frames at 23.976 frames a second, rounded down.
+    private static func ticks(frames: Int) -> UInt64 {
+        UInt64(frames) * 15_015 / 4
+    }
+
+    private static func cadence(from start: UInt64, count: Int) -> [UInt64] {
+        (0..<count).map { start + ticks(frames: $0) }
+    }
+
+    /// A clip of paired base and dependent views in presentation order, with audio PES packets on
+    /// `audio.pid`. A picture whose PTS is in `randomAccess` is an I picture, the rest P pictures; by
+    /// default only the first picture is an I picture.
+    private func clip(
+        _ pictures: [UInt64],
+        randomAccess: Set<UInt64>? = nil,
+        audio: (pid: UInt16, pts: [UInt64])? = nil
+    ) -> Data {
+        let intra = randomAccess ?? Set(pictures.prefix(1))
+        var packets = pictures.map { pts in (pts, frame(pts: pts, dts: pts, intra.contains(pts) ? Self.iSlice : Self.pSlice)) }
+        if let audio {
+            packets += audio.pts.map { ($0, M2TS.pes(pid: audio.pid, pts: $0, payload: Self.audioFrame)) }
+        }
+        return packets.enumerated()
+            .sorted { ($0.element.0, $0.offset) < ($1.element.0, $1.offset) }
+            .reduce(Data()) { $0 + $1.element.1 }
+    }
 
     private func entry(_ point: bd3d_entry_point) -> Entry {
         Entry(pts: point.pts, spn: point.spn)

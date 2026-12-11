@@ -93,10 +93,10 @@ final class PGSSubtitleTests: XCTestCase {
 
     // MARK: Parsing
 
-    /// A real English display set and the one that clears it, cut from a Blu-ray 3D remux's PGS
-    /// track as a .sup file: each segment follows a "PG" header with its PTS and DTS.
-    private func realSegments() throws -> [(pts: UInt64, segment: Data)] {
-        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "residentevil-pgs-two-display-sets", withExtension: "sup"))
+    /// A display set and the one that clears it, drawn by `scripts/create_player_test_fixtures.py`
+    /// as a .sup file: each segment follows a "PG" header with its PTS and DTS.
+    private func displaySetSegments() throws -> [(pts: UInt64, segment: Data)] {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "generated-pgs-two-display-sets", withExtension: "sup"))
         let bytes = [UInt8](try Data(contentsOf: url))
         var segments: [(UInt64, Data)] = []
         var offset = 0
@@ -110,8 +110,8 @@ final class PGSSubtitleTests: XCTestCase {
         return segments
     }
 
-    func testARealDisplaySetDecodesWhetherSegmentsComeOneByOneOrTogether() throws {
-        let segments = try realSegments()
+    func testADisplaySetDecodesWhetherSegmentsComeOneByOneOrTogether() throws {
+        let segments = try displaySetSegments()
         // A disc sends each segment in its own PES packet; Matroska keeps a display set together.
         var separate = PGSDecoder()
         let fromDisc = segments.flatMap { separate.receive($0.segment, ticks: Int64($0.pts)) }
@@ -129,9 +129,9 @@ final class PGSSubtitleTests: XCTestCase {
         XCTAssertEqual([object.x, object.y, object.width, object.height], [727, 870, 469, 63])
         XCTAssertEqual(object.crop, PGSRect(x: 0, y: 0, width: 469, height: 63))
         XCTAssertFalse(object.isForced)
-        // "My name is Alice." covers this many pixels, as an independent decoder counts them.
+        // The drawn caption covers this many pixels, as the script that drew it counts them.
         let pixels = PGSRunLength.decode(object.runLengthData, width: object.width, height: object.height)
-        XCTAssertEqual(pixels.filter { shown.palette[Int($0)].alpha > 0 }.count, 14_631)
+        XCTAssertEqual(pixels.filter { shown.palette[Int($0)].alpha > 0 }.count, 10_811)
         XCTAssertTrue(fromDisc[1].isEmpty)
     }
 

@@ -2,21 +2,22 @@ import AVFoundation
 import XCTest
 @testable import BDToAVPPlayer
 
-/// Fixtures are short cuts of real discs' audio PIDs, as 192-byte M2TS packets read through
-/// libbluray: Rainforest playlist 00005 (German 0x1100 and English 0x1101, DTS-HD MA 5.1),
-/// Fast X playlist 00000 (TrueHD 7.1 with its AC-3 core on 0x1100, E-AC-3 7.1 on 0x1102) and
-/// Ocean Dreams playlist 00004 (DTS 2.0 on 0x1100).
+/// The `generated-` fixtures are synthetic tone laid out as a disc's audio PIDs, 192-byte M2TS
+/// packets as libbluray delivers them, written by `scripts/create_player_test_fixtures.py`:
+/// DTS-HD MA 5.1 on 0x1100 and 0x1101 (a DTS core and a placeholder HD substream), TrueHD with
+/// its AC-3 5.1 core on 0x1100, and DTS 2.0 on 0x1100. `fastx-eac3` is still cut
+/// from Fast X playlist 00000: its E-AC-3 7.1 on 0x1102, which free encoders cannot make.
 final class HeadsetAudioTests: XCTestCase {
-    private static let rainforestStreams = [
+    private static let dtsHDStreams = [
         BluRayAudioStreamDescriptor(pid: 0x1100, coding: .dtsHDMaster, languageCode: "deu"),
         BluRayAudioStreamDescriptor(pid: 0x1101, coding: .dtsHDMaster, languageCode: "eng"),
     ]
-    private static let rainforestOriginPTS: UInt64 = 48_754
+    private static let dtsHDOriginPTS: UInt64 = 48_754
 
     // MARK: Source interface
 
-    func testTransportStreamReaderReassemblesRainforestAudioPES() throws {
-        let packets = try fixturePackets("rainforest-dts-hd-ma-deu-eng", pids: [0x1100, 0x1101])
+    func testTransportStreamReaderReassemblesDTSHDAudioPES() throws {
+        let packets = try fixturePackets("generated-dts-hd-two-tracks", pids: [0x1100, 0x1101])
         let german = packets.filter { $0.pid == 0x1100 }
         let english = packets.filter { $0.pid == 0x1101 }
 
@@ -24,13 +25,13 @@ final class HeadsetAudioTests: XCTestCase {
         XCTAssertFalse(english.isEmpty)
         // DTS-HD MA on Blu-ray: the core in PES extension 0x71, the HD substream in 0x72.
         XCTAssertEqual(Set(english.compactMap(\.streamIDExtension)), [0x71, 0x72])
-        XCTAssertEqual(english.first?.pts, Self.rainforestOriginPTS)
+        XCTAssertEqual(english.first?.pts, Self.dtsHDOriginPTS)
         let corePTS = english.filter { $0.streamIDExtension == 0x71 }.compactMap(\.pts)
         XCTAssertEqual(corePTS, corePTS.sorted())
     }
 
     func testTransportStreamReaderAcceptsAnyChunking() throws {
-        let data = try fixture("oceandreams-dts")
+        let data = try fixture("generated-dts-stereo")
         var whole = TransportStreamPESReader(pids: [0x1100])
         let expected = whole.append(data) + whole.finish()
         var chunked = TransportStreamPESReader(pids: [0x1100])
@@ -63,7 +64,7 @@ final class HeadsetAudioTests: XCTestCase {
 
     func testAudioListNamesTheFormatThatPlays() {
         let english = Locale(identifier: "en_US")
-        XCTAssertEqual(HeadsetAudioTrack.tracks(for: Self.rainforestStreams, locale: english).map(\.label), [
+        XCTAssertEqual(HeadsetAudioTrack.tracks(for: Self.dtsHDStreams, locale: english).map(\.label), [
             "German (DTS core)", "English (DTS core)",
         ])
         let mixed = HeadsetAudioTrack.tracks(
@@ -100,7 +101,7 @@ final class HeadsetAudioTests: XCTestCase {
     }
 
     func testPreferredTrackFollowsTheWearersLanguage() {
-        let tracks = HeadsetAudioTrack.tracks(for: Self.rainforestStreams, locale: Locale(identifier: "en_US"))
+        let tracks = HeadsetAudioTrack.tracks(for: Self.dtsHDStreams, locale: Locale(identifier: "en_US"))
         XCTAssertEqual(HeadsetAudioTrack.preferredTrack(in: tracks, preferredLanguages: ["en-US"])?.id, 0x1101)
         XCTAssertEqual(HeadsetAudioTrack.preferredTrack(in: tracks, preferredLanguages: ["de-DE"])?.id, 0x1100)
         XCTAssertEqual(HeadsetAudioTrack.preferredTrack(in: tracks, preferredLanguages: ["ja-JP"])?.id, 0x1100)
@@ -109,9 +110,9 @@ final class HeadsetAudioTests: XCTestCase {
     // MARK: Decoding
 
     func testDTSHDMasterAudioPlaysItsCoreThroughFFmpeg() throws {
-        let packets = try fixturePackets("rainforest-dts-hd-ma-deu-eng", pids: [0x1101])
+        let packets = try fixturePackets("generated-dts-hd-two-tracks", pids: [0x1101])
         let decoder = try HeadsetAudioPlayback.dtsCore(isHDTrack: true).makeDecoder()
-        let timeline = BluRayPresentationTimeline(originPTS: Self.rainforestOriginPTS)
+        let timeline = BluRayPresentationTimeline(originPTS: Self.dtsHDOriginPTS)
         var chunks: [DecodedAudioChunk] = []
         for packet in packets {
             chunks += try decoder.decode(packet, ticks: packet.pts.map { timeline.ticks(for: $0) })
@@ -132,7 +133,7 @@ final class HeadsetAudioTests: XCTestCase {
     }
 
     func testDTSCoreParserCutsTheCoreFromACombinedFrame() throws {
-        let packets = try fixturePackets("rainforest-dts-hd-ma-deu-eng", pids: [0x1100])
+        let packets = try fixturePackets("generated-dts-hd-two-tracks", pids: [0x1100])
         let core = try XCTUnwrap(packets.first { $0.streamIDExtension == 0x71 })
         let substream = try XCTUnwrap(packets.first { $0.streamIDExtension == 0x72 })
         let combined = core.payload + substream.payload
@@ -144,7 +145,7 @@ final class HeadsetAudioTests: XCTestCase {
     }
 
     func testPlainDTSDecodes() throws {
-        let packets = try fixturePackets("oceandreams-dts", pids: [0x1100])
+        let packets = try fixturePackets("generated-dts-stereo", pids: [0x1100])
         let decoder = try HeadsetAudioPlayback(coding: .dts)!.makeDecoder()
         var chunks: [DecodedAudioChunk] = []
         for packet in packets {
@@ -155,7 +156,7 @@ final class HeadsetAudioTests: XCTestCase {
     }
 
     func testTrueHDPlaysItsAC3CoreOnly() throws {
-        let packets = try fixturePackets("fastx-truehd-eac3", pids: [0x1100])
+        let packets = try fixturePackets("generated-truehd-ac3", pids: [0x1100])
         XCTAssertTrue(packets.contains { $0.streamIDExtension == 0x72 }, "the fixture carries TrueHD units")
         let decoder = try HeadsetAudioPlayback(coding: .trueHD)!.makeDecoder()
         var chunks: [DecodedAudioChunk] = []
@@ -171,7 +172,7 @@ final class HeadsetAudioTests: XCTestCase {
     }
 
     func testEAC3DecodesWithItsDependentSubstream() throws {
-        let packets = try fixturePackets("fastx-truehd-eac3", pids: [0x1102])
+        let packets = try fixturePackets("fastx-eac3", pids: [0x1102])
         let decoder = try HeadsetAudioPlayback(coding: .eac3)!.makeDecoder()
         var chunks: [DecodedAudioChunk] = []
         for packet in packets {
@@ -235,11 +236,11 @@ final class HeadsetAudioTests: XCTestCase {
     }
 
     func testPlayerSwitchesTracksOnTheSharedClockWithoutRestarting() throws {
-        let packets = try fixturePackets("rainforest-dts-hd-ma-deu-eng", pids: [0x1100, 0x1101])
+        let packets = try fixturePackets("generated-dts-hd-two-tracks", pids: [0x1100, 0x1101])
         let synchronizer = AVSampleBufferRenderSynchronizer()
         let player = HeadsetAudioPlayer(
-            streams: Self.rainforestStreams,
-            timeline: BluRayPresentationTimeline(originPTS: Self.rainforestOriginPTS),
+            streams: Self.dtsHDStreams,
+            timeline: BluRayPresentationTimeline(originPTS: Self.dtsHDOriginPTS),
             synchronizer: synchronizer,
             initialTrackID: 0x1100,
             locale: Locale(identifier: "en_US")
@@ -271,11 +272,11 @@ final class HeadsetAudioTests: XCTestCase {
     }
 
     func testPlayerPlaysOnTheRunningClock() throws {
-        let packets = try fixturePackets("rainforest-dts-hd-ma-deu-eng", pids: [0x1100, 0x1101])
+        let packets = try fixturePackets("generated-dts-hd-two-tracks", pids: [0x1100, 0x1101])
         let synchronizer = AVSampleBufferRenderSynchronizer()
         let player = HeadsetAudioPlayer(
-            streams: Self.rainforestStreams,
-            timeline: BluRayPresentationTimeline(originPTS: Self.rainforestOriginPTS),
+            streams: Self.dtsHDStreams,
+            timeline: BluRayPresentationTimeline(originPTS: Self.dtsHDOriginPTS),
             synchronizer: synchronizer,
             initialTrackID: 0x1101
         )
