@@ -70,6 +70,31 @@ jobs:
           bounded 180 xcrun simctl launch "$UDID" com.apple.Preferences
           echo "Settings launched in $((SECONDS - start)) s" | tee -a "$GITHUB_STEP_SUMMARY"
 
+      - name: Collect simulator logs
+        if: failure()
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
+          bounded() { perl -e 'alarm shift; exec @ARGV or die "exec $ARGV[0]: $!\n"' "$@"; }
+          logs="$RUNNER_TEMP/probe-logs"
+          mkdir -p "$logs"
+          cp "$HOME/Library/Logs/CoreSimulator/CoreSimulator.log" "$logs/" 2>/dev/null || true
+          bounded 60 xcrun simctl runtime list -j > "$logs/runtime-list.json" 2>&1 || true
+          bounded 60 xcrun simctl list devices > "$logs/devices.txt" 2>&1 || true
+          bounded 120 log show --last 1h --style compact \
+            --predicate 'process == "simdiskimaged" OR process == "cryptexd"' \
+            > "$logs/simdiskimaged-cryptexd.log" 2>&1 || true
+
+      - name: Upload simulator logs
+        if: failure()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: simulator-probe-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.attempt }}
+          path: ${{ runner.temp }}/probe-logs
+          if-no-files-found: ignore
+          retention-days: 30
+
   report:
     name: Report a healthy image
     needs: probe

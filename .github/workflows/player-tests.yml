@@ -253,6 +253,7 @@ jobs:
           mkdir -p "$diagnostics"
           ps -axo pid,etime,%cpu,rss,command > "$diagnostics/processes.txt"
           bounded 60 xcrun simctl list devices > "$diagnostics/devices.txt" 2>&1 || true
+          cp "$HOME/Library/Logs/CoreSimulator/CoreSimulator.log" "$diagnostics/" 2>/dev/null || true
           if [[ -s "$RUNNER_TEMP/player-simulator-udid" ]]; then
             simulator_udid="$(cat "$RUNNER_TEMP/player-simulator-udid")"
             bounded 120 xcrun simctl spawn "$simulator_udid" log show --last 60m --style compact \
@@ -270,7 +271,7 @@ jobs:
             ${{ runner.temp }}/player-ui.xcresult
             ${{ runner.temp }}/player-diagnostics
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 30
 
       - name: Save test compilation cache
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.compilation-cache.outputs.cache-hit != 'true' && inputs.attempt == 1
