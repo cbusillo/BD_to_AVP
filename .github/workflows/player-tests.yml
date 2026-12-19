@@ -205,6 +205,7 @@ jobs:
       - name: Classify the outcome
         id: outcome
         if: always()
+        timeout-minutes: 5
         env:
           DEVELOPER_DIR: /Applications/Xcode_27.0.app/Contents/Developer
           BUILD_OUTCOME: ${{ steps.build.outcome }}

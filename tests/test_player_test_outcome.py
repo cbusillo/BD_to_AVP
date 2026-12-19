@@ -1,5 +1,8 @@
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from scripts.player_test_outcome import PASSED, RUNNER_FAILURE, TEST_FAILURE, outcome_of, read_summary
 
@@ -39,6 +42,11 @@ class PlayerTestOutcomeTests(unittest.TestCase):
 
     def test_a_missing_result_bundle_has_no_summary(self) -> None:
         self.assertIsNone(read_summary(Path("/nonexistent/player-tests.xcresult")))
+
+    def test_a_result_bundle_xcresulttool_hangs_on_has_no_summary(self) -> None:
+        hang = subprocess.TimeoutExpired(cmd="xcresulttool", timeout=1)
+        with tempfile.TemporaryDirectory() as bundle, patch.object(subprocess, "run", side_effect=hang):
+            self.assertIsNone(read_summary(Path(bundle)))
 
 
 if __name__ == "__main__":
