@@ -12,6 +12,7 @@ from pathlib import Path
 PASSED = "passed"
 TEST_FAILURE = "test-failure"
 RUNNER_FAILURE = "runner-failure"
+SUMMARY_TIMEOUT_SECONDS = 120
 
 RUNNER_FAILURE_MARKERS = (
     "Failed to launch",
@@ -47,11 +48,15 @@ def outcome_of(summary: Mapping[str, object]) -> str:
 def read_summary(result_bundle: Path) -> Mapping[str, object] | None:
     if not result_bundle.exists():
         return None
-    completed = subprocess.run(
-        ["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", str(result_bundle), "--compact"],
-        capture_output=True,
-        text=True,
-    )
+    try:
+        completed = subprocess.run(
+            ["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", str(result_bundle), "--compact"],
+            capture_output=True,
+            text=True,
+            timeout=SUMMARY_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        return None
     if completed.returncode != 0:
         return None
     return json.loads(completed.stdout)
