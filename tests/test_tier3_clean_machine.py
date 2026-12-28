@@ -1724,6 +1724,25 @@ class Tier3CleanMachineTests(unittest.TestCase):
                 operations._detach_mounts([mount_point])
             self.assertFalse(mount_point.exists())
 
+    def test_detach_retries_only_while_the_disk_is_busy(self) -> None:
+        busy = subprocess.CompletedProcess([], 16, "", 'hdiutil: couldn\'t eject "disk5" - Resource busy')
+        missing = subprocess.CompletedProcess([], 1, "", "hdiutil: detach failed - No such file or directory")
+        detached = subprocess.CompletedProcess([], 0, "", "")
+        with (
+            patch("scripts.tier3_clean_machine.DETACH_BUSY_LIMIT_SECONDS", 0.1),
+            patch("scripts.tier3_clean_machine.DETACH_RETRY_SECONDS", 0.01),
+            patch("scripts.tier3_clean_machine.subprocess.run") as run,
+        ):
+            run.side_effect = [busy, busy, detached]
+            MacOSOperations._detach_mounts([Path("/nonexistent/mount")])
+            run.side_effect = [missing, detached]
+            with self.assertRaisesRegex(CleanMachineError, "No such file"):
+                MacOSOperations._detach_mounts([Path("/nonexistent/mount")])
+            run.side_effect = None
+            run.return_value = busy
+            with self.assertRaisesRegex(CleanMachineError, "Resource busy"):
+                MacOSOperations._detach_mounts([Path("/nonexistent/mount")])
+
 
 @unittest.skipUnless(sys.platform == "darwin", "AppleScript runs only on macOS")
 class UpdaterGuardHandlerTests(unittest.TestCase):

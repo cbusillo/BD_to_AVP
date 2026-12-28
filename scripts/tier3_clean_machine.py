@@ -59,6 +59,8 @@ MAX_FEED_BYTES = 5 * 1024 * 1024
 BASE_FREE_SPACE_BYTES = 2 * 1024 * 1024 * 1024
 NETWORK_TIMEOUT_SECONDS = 30
 COMMAND_TIMEOUT_SECONDS = 60
+DETACH_BUSY_LIMIT_SECONDS = 10
+DETACH_RETRY_SECONDS = 2
 SMOKE_TIMEOUT_SECONDS = 15 * 60
 GUI_TIMEOUT_SECONDS = 20 * 60
 UPDATE_TIMEOUT_SECONDS = 5 * 60
@@ -1126,15 +1128,24 @@ class MacOSOperations:
         return mount_point
 
     @staticmethod
-    def _detach_mounts(mount_points: Sequence[Path]) -> None:
-        failures: list[str] = []
-        for mount_point in reversed(mount_points):
+    def _detach_when_not_busy(mount_point: Path) -> subprocess.CompletedProcess[str]:
+        deadline = time.monotonic() + DETACH_BUSY_LIMIT_SECONDS
+        while True:
             result = subprocess.run(
                 ["hdiutil", "detach", str(mount_point)],
                 capture_output=True,
                 text=True,
                 timeout=COMMAND_TIMEOUT_SECONDS,
             )
+            if "Resource busy" not in result.stderr or time.monotonic() >= deadline:
+                return result
+            time.sleep(DETACH_RETRY_SECONDS)
+
+    @classmethod
+    def _detach_mounts(cls, mount_points: Sequence[Path]) -> None:
+        failures: list[str] = []
+        for mount_point in reversed(mount_points):
+            result = cls._detach_when_not_busy(mount_point)
             if result.returncode != 0:
                 failures.append(result.stderr.strip() or str(mount_point))
             elif mount_point.exists():
