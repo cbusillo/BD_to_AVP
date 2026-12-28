@@ -2,8 +2,8 @@
   "schema_version": 1,
   "framework": "Edge264MVC",
   "repository": "https://github.com/jens-duttke/edge264-mvc.git",
-  "revision": "b37abb3a3012496ee89dfcf515cb400a16c067c6",
-  "version": "v2026.12.04",
+  "revision": "91e2b57c9fcec72839f2193ba1f6cdc9996116be",
+  "version": "v2026.12.22",
   "license": "BSD-3-Clause",
   "compile_flags": [
     "-std=gnu11",
@@ -22,7 +22,7 @@
     "xrsimulator": "27.0"
   },
   "binaries": {
-    "xros-arm64/Edge264MVC.framework/Edge264MVC": "fa460138b0113bf2f2583acf767f4e314a8736b00982bb208b794c089be1719c",
-    "xros-arm64_x86_64-simulator/Edge264MVC.framework/Edge264MVC": "e736f32e17cb1b5db1c2ac5a296250027bec0ba955a8eafe09b3a074d4ac9dad"
+    "xros-arm64/Edge264MVC.framework/Edge264MVC": "11e87d9c62a904b1235601c6bcb541ff14f69ec37a185d356858ce6a4c385008",
+    "xros-arm64_x86_64-simulator/Edge264MVC.framework/Edge264MVC": "e9df6c0591cfbcfbb1dcc6578a317d33eef6f43e1aca26252c4dfaa4b7e6b4ee"
   }
 }

@@ -1,6 +1,6 @@
 {
   "repository": "https://github.com/jens-duttke/edge264-mvc.git",
-  "revision": "b37abb3a3012496ee89dfcf515cb400a16c067c6",
+  "revision": "91e2b57c9fcec72839f2193ba1f6cdc9996116be",
   "platform": "macOS arm64",
   "minimum_macos": "14.0",
   "xcode_version": "27.0",
@@ -8,5 +8,5 @@
   "sdk_version": "27.0",
   "architecture_flags": "-arch arm64",
   "linkage": "static",
-  "unsigned_sha256": "c2da3650168cee36d60aa5e62105590cb05e0b7de3e3fef607134af27056425c"
+  "unsigned_sha256": "eb212347a86463749d99728796f5c8235ece2a943f60113bbf4ec69ac476f597"
 }
