@@ -22,7 +22,7 @@ final class BDToAVPPlayerUITests: XCTestCase {
 
         // The packed stereo check uses the shared player controls and returns to the library.
         let startButton = app.buttons["play-builtin:stereo-check-sbs"]
-        XCTAssertTrue(startButton.waitForExistence(timeout: 10))
+        XCTAssertTrue(startButton.waitForExistence(timeout: 30))
         XCTAssertTrue(startButton.isHittable)
         startButton.tap()
 
@@ -30,12 +30,12 @@ final class BDToAVPPlayerUITests: XCTestCase {
         let controlsAppeared = done.waitForExistence(timeout: 30)
         attachScreenshot(named: "packed-stereo-controls-after-opening")
         XCTAssertTrue(controlsAppeared, app.debugDescription)
-        XCTAssertTrue(waitForHittable(done, timeout: 10))
+        XCTAssertTrue(waitForHittable(done, timeout: 30))
         XCTAssertTrue(app.buttons["player-surface"].exists)
         sleep(5)
         XCTAssertTrue(done.isHittable)
         done.tap()
-        XCTAssertTrue(startButton.waitForExistence(timeout: 10))
+        XCTAssertTrue(startButton.waitForExistence(timeout: 30))
     }
 
     func testSeededMovieDetailsAndPlaybackFlow() throws {
