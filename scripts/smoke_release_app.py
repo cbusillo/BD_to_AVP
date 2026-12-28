@@ -540,13 +540,14 @@ def cancel_worker(_signum, _frame):
         os.killpg(child.pid, signal.SIGKILL)
     child.wait()
     marker.write_text("reaped", encoding="utf-8")
-    print(json.dumps({
+    cancelled = json.dumps({
         "protocol_version": request["protocol_version"],
         "type": "job.cancelled",
         "job_id": job_id,
         "sequence": 1,
         "payload": {"message": "Worker job cancelled."},
-    }), flush=True)
+    })
+    os.write(sys.stdout.fileno(), f"{cancelled}{os.linesep}".encode())
     raise SystemExit(130)
 
 signal.signal(signal.SIGTERM, cancel_worker)
