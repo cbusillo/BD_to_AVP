@@ -1,6 +1,10 @@
 import XCTest
 
 final class BDToAVPPlayerUITests: XCTestCase {
+    // One lookup has taken 15 seconds on a hosted runner. Keep this well above that, so a runner
+    // too slow to finish hits the per-test allowance, which CI retries on a fresh runner.
+    private let slowRunnerTimeout: TimeInterval = 120
+
     override func setUpWithError() throws {
         continueAfterFailure = false
     }
@@ -13,29 +17,29 @@ final class BDToAVPPlayerUITests: XCTestCase {
 
         // Locations replace Add Movie in the sidebar.
         let addLocation = app.buttons["add-location"]
-        XCTAssertTrue(addLocation.waitForExistence(timeout: 30))
+        XCTAssertTrue(addLocation.waitForExistence(timeout: slowRunnerTimeout))
         XCTAssertTrue(addLocation.isHittable)
         app.buttons["source-on-my-vision-pro"].tap()
-        XCTAssertTrue(app.staticTexts["built-in-stereo-checks-title"].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.staticTexts["built-in-stereo-checks-title"].waitForExistence(timeout: slowRunnerTimeout))
         XCTAssertFalse(app.buttons["Add Movie"].exists)
         attachScreenshot(named: "locations-sidebar")
 
         // The packed stereo check uses the shared player controls and returns to the library.
         let startButton = app.buttons["play-builtin:stereo-check-sbs"]
-        XCTAssertTrue(startButton.waitForExistence(timeout: 30))
+        XCTAssertTrue(startButton.waitForExistence(timeout: slowRunnerTimeout))
         XCTAssertTrue(startButton.isHittable)
         startButton.tap()
 
         let done = app.buttons["player-done"]
-        let controlsAppeared = done.waitForExistence(timeout: 30)
+        let controlsAppeared = done.waitForExistence(timeout: slowRunnerTimeout)
         attachScreenshot(named: "packed-stereo-controls-after-opening")
         XCTAssertTrue(controlsAppeared, app.debugDescription)
-        XCTAssertTrue(waitForHittable(done, timeout: 30))
+        XCTAssertTrue(waitForHittable(done, timeout: slowRunnerTimeout))
         XCTAssertTrue(app.buttons["player-surface"].exists)
         sleep(5)
         XCTAssertTrue(done.isHittable)
         done.tap()
-        XCTAssertTrue(startButton.waitForExistence(timeout: 30))
+        XCTAssertTrue(startButton.waitForExistence(timeout: slowRunnerTimeout))
     }
 
     func testSeededMovieDetailsAndPlaybackFlow() throws {

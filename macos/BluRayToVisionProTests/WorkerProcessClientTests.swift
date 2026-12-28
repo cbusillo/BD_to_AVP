@@ -241,7 +241,8 @@ final class WorkerProcessClientTests: XCTestCase {
                     os.killpg(child.pid, signal.SIGKILL)
                 child.wait()
                 pathlib.Path(os.environ["BD_TO_AVP_CLEANUP_MARKER_PATH"]).write_text("reaped", encoding="utf-8")
-                print(json.dumps({"protocol_version": \(WorkerJobSpec.protocolVersion), "type": "job.cancelled", "job_id": job_id, "sequence": 1, "payload": {"message": "Worker job cancelled."}}), flush=True)
+                cancelled = json.dumps({"protocol_version": \(WorkerJobSpec.protocolVersion), "type": "job.cancelled", "job_id": job_id, "sequence": 1, "payload": {"message": "Worker job cancelled."}})
+                os.write(sys.stdout.fileno(), f"{cancelled}{os.linesep}".encode())
                 sys.exit(130)
 
             signal.signal(signal.SIGTERM, cancel_worker)
