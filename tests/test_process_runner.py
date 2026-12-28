@@ -444,19 +444,16 @@ class ChildProcessRunnerTests(unittest.TestCase):
         sink = RecordingSink()
         cancellation = CancellationToken()
         context = RunContext(ObservabilityStream(ObservabilityEmitter.WORKER, sink), cancellation)
-        timer = threading.Timer(0.1, cancellation.cancel)
-        timer.start()
-        try:
-            with self.assertRaises(ProcessCancelled):
-                ChildProcessRunner().run(
-                    self.spec(
-                        "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(30)",
-                        termination_grace_seconds=0.1,
-                    ),
-                    run_context=context,
-                )
-        finally:
-            timer.cancel()
+        with self.assertRaises(ProcessCancelled):
+            ChildProcessRunner().run(
+                self.spec(
+                    "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+                    "print('ignoring SIGTERM', flush=True); time.sleep(30)",
+                    termination_grace_seconds=0.1,
+                ),
+                run_context=context,
+                line_handler=lambda _stream, _line: cancellation.cancel(),
+            )
 
         cancelled = [event for event in sink.snapshot().events if event.kind == "tool.cancelled"]
         self.assertEqual(len(cancelled), 1)
